@@ -5,9 +5,13 @@ Visueller Desktop-Editor zum Öffnen von PDFs und Platzieren von **AcroForm**-Fe
 ## Funktionen
 
 - PDF öffnen, zoomen, blättern
-- Felder zeichnen, verschieben, skalieren
+- Dateimenü: Speichern, Speichern unter, Drucken, Export
+- Felder zeichnen, verschieben, skalieren (Text, Dropdown, Checkbox, Radio, Signatur)
+- Felder direkt im Editor befüllen (Werkzeug „Befüllen“ / Doppelklick)
+- Markierungen (Highlighter) und Notizen
 - Tag, Schriftart/-größe, Ausrichtung, Mehrzeilig, Dropdown-Optionen
 - Favoriten-Bibliothek (über Formulare hinweg, JSON Import/Export)
+- Felder als JSON/CSV exportieren
 - Einfache Feldberechnungen (`SUM`, `AVG`, …)
 - Speichern als gültiges AcroForm-PDF
 - In-App-Update-Check gegen GitHub Releases

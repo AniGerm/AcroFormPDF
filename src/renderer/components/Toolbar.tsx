@@ -9,18 +9,24 @@ interface Props {
   onOpen: () => void
   onSave: () => void
   onSaveAs: () => void
+  onPrint: () => void
   onTool: (tool: ToolMode) => void
   onZoom: (zoom: number) => void
   onSettings: () => void
+  onExportJson: () => void
+  onExportCsv: () => void
 }
 
 const TOOLS: { id: ToolMode; label: string; title: string }[] = [
   { id: 'select', label: 'Auswahl', title: 'Auswählen / verschieben' },
+  { id: 'fill', label: 'Befüllen', title: 'In Felder tippen / anklicken' },
   { id: 'text', label: 'Text', title: 'Textfeld platzieren' },
   { id: 'dropdown', label: 'Liste', title: 'Dropdown platzieren' },
   { id: 'checkbox', label: 'Check', title: 'Checkbox platzieren' },
   { id: 'radio', label: 'Radio', title: 'Radio-Button platzieren' },
   { id: 'signature', label: 'Signatur', title: 'Signaturfeld platzieren' },
+  { id: 'highlight', label: 'Markieren', title: 'Textmarkierung zeichnen' },
+  { id: 'note', label: 'Notiz', title: 'Notiz-Markierung setzen' },
 ]
 
 export default function Toolbar({
@@ -32,9 +38,12 @@ export default function Toolbar({
   onOpen,
   onSave,
   onSaveAs,
+  onPrint,
   onTool,
   onZoom,
   onSettings,
+  onExportJson,
+  onExportCsv,
 }: Props) {
   return (
     <header className="toolbar">
@@ -65,6 +74,36 @@ export default function Toolbar({
         >
           <span className="label">Unter…</span>
         </button>
+        <button
+          type="button"
+          className="tool-btn"
+          onClick={onPrint}
+          disabled={!canSave}
+          title="Drucken"
+        >
+          <span className="label">Drucken</span>
+        </button>
+      </div>
+
+      <div className="toolbar-group">
+        <button
+          type="button"
+          className="tool-btn"
+          onClick={onExportJson}
+          disabled={!canSave}
+          title="Felder als JSON exportieren"
+        >
+          <span className="label">JSON</span>
+        </button>
+        <button
+          type="button"
+          className="tool-btn"
+          onClick={onExportCsv}
+          disabled={!canSave}
+          title="Felder als CSV exportieren"
+        >
+          <span className="label">CSV</span>
+        </button>
       </div>
 
       {fileName && (
@@ -76,7 +115,7 @@ export default function Toolbar({
 
       <div className="toolbar-spacer" />
 
-      <div className="toolbar-group">
+      <div className="toolbar-group tools-scroll">
         {TOOLS.map((t) => (
           <button
             key={t.id}

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import {
   loadSettings,
   saveSettings,
@@ -14,6 +15,7 @@ import {
   installUpdate,
   setGithubRepo,
 } from './updates'
+import { buildAppMenu } from './menu'
 import type { AppSettings, FavoriteField } from '../shared/types'
 
 if (process.platform === 'linux') {
@@ -41,8 +43,8 @@ function preloadPath(): string {
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
-    width: 1280,
-    height: 840,
+    width: 1320,
+    height: 860,
     minWidth: 960,
     minHeight: 640,
     title: 'AcroForm PDF',
@@ -85,6 +87,7 @@ function createWindow(): BrowserWindow {
     void win.loadFile(path.join(__dirname, '../dist/index.html'))
   }
 
+  buildAppMenu(win)
   return win
 }
 
@@ -123,7 +126,11 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('read-pdf', async (_e, filePath: string) => {
-    const data = fs.readFileSync(filePath)
+    if (typeof filePath !== 'string' || !filePath.toLowerCase().endsWith('.pdf')) {
+      throw new Error('Ungültiger PDF-Pfad')
+    }
+    const resolved = path.resolve(filePath)
+    const data = fs.readFileSync(resolved)
     return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
   })
 
@@ -142,8 +149,12 @@ function registerIpc(): void {
   )
 
   ipcMain.handle('save-pdf', async (_e, filePath: string, data: ArrayBuffer) => {
-    fs.writeFileSync(filePath, Buffer.from(data))
-    return filePath
+    if (typeof filePath !== 'string' || !filePath.toLowerCase().endsWith('.pdf')) {
+      throw new Error('Ungültiger PDF-Pfad')
+    }
+    const resolved = path.resolve(filePath)
+    fs.writeFileSync(resolved, Buffer.from(data))
+    return resolved
   })
 
   ipcMain.handle('export-favorites-dialog', async (_e, favorites: FavoriteField[]) => {
@@ -169,12 +180,68 @@ function registerIpc(): void {
     return raw as FavoriteField[]
   })
 
+  ipcMain.handle(
+    'export-text-dialog',
+    async (
+      _e,
+      suggestedName: string,
+      content: string,
+      kind: 'json' | 'csv',
+    ) => {
+      const result = await dialog.showSaveDialog(mainWindow!, {
+        title: kind === 'csv' ? 'Felder als CSV exportieren' : 'Felder als JSON exportieren',
+        defaultPath: suggestedName,
+        filters:
+          kind === 'csv'
+            ? [{ name: 'CSV', extensions: ['csv'] }]
+            : [{ name: 'JSON', extensions: ['json'] }],
+      })
+      if (result.canceled || !result.filePath) return null
+      fs.writeFileSync(result.filePath, content, 'utf8')
+      return result.filePath
+    },
+  )
+
+  ipcMain.handle('print-pdf', async (_e, data: ArrayBuffer) => {
+    const tmp = path.join(app.getPath('temp'), `acroform-print-${Date.now()}.pdf`)
+    fs.writeFileSync(tmp, Buffer.from(data))
+    const printWin = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        plugins: true,
+        sandbox: false,
+      },
+    })
+    try {
+      await printWin.loadURL(pathToFileURL(tmp).href)
+      await new Promise<void>((resolve, reject) => {
+        printWin.webContents.print({ silent: false, printBackground: true }, (ok, err) => {
+          if (!ok && err) reject(new Error(err))
+          else resolve()
+        })
+      })
+      return true
+    } finally {
+      if (!printWin.isDestroyed()) printWin.close()
+      try {
+        fs.unlinkSync(tmp)
+      } catch {
+        /* ignore */
+      }
+    }
+  })
+
   ipcMain.handle('get-platform', () => process.platform)
   ipcMain.handle('get-version', () => app.getVersion())
   ipcMain.handle('reveal-in-folder', (_e, filePath: string) => {
     shell.showItemInFolder(filePath)
   })
-  ipcMain.handle('open-external', (_e, url: string) => shell.openExternal(url))
+  ipcMain.handle('open-external', (_e, url: string) => {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) {
+      throw new Error('Nur http(s)-URLs erlaubt')
+    }
+    return shell.openExternal(url)
+  })
 
   ipcMain.handle('update-status', () => getUpdateStatus())
   ipcMain.handle('check-update', () => checkForUpdates())

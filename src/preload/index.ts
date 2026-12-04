@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AppSettings,
   FavoriteField,
+  MenuAction,
   UpdateStatus,
 } from '../shared/types'
 
@@ -26,6 +27,13 @@ const api = {
     ipcRenderer.invoke('export-favorites-dialog', favorites),
   importFavoritesDialog: (): Promise<FavoriteField[] | null> =>
     ipcRenderer.invoke('import-favorites-dialog'),
+  exportTextDialog: (
+    suggestedName: string,
+    content: string,
+    kind: 'json' | 'csv',
+  ): Promise<string | null> =>
+    ipcRenderer.invoke('export-text-dialog', suggestedName, content, kind),
+  printPdf: (data: ArrayBuffer): Promise<boolean> => ipcRenderer.invoke('print-pdf', data),
   getPlatform: (): Promise<string> => ipcRenderer.invoke('get-platform'),
   getVersion: (): Promise<string> => ipcRenderer.invoke('get-version'),
   revealInFolder: (filePath: string): Promise<void> =>
@@ -35,6 +43,11 @@ const api = {
   checkUpdate: (): Promise<UpdateStatus> => ipcRenderer.invoke('check-update'),
   downloadUpdate: (): Promise<UpdateStatus> => ipcRenderer.invoke('download-update'),
   installUpdate: (): Promise<UpdateStatus> => ipcRenderer.invoke('install-update'),
+  onMenuAction: (cb: (action: MenuAction) => void): (() => void) => {
+    const handler = (_: Electron.IpcRendererEvent, action: MenuAction) => cb(action)
+    ipcRenderer.on('menu-action', handler)
+    return () => ipcRenderer.removeListener('menu-action', handler)
+  },
 }
 
 contextBridge.exposeInMainWorld('acroform', api)

@@ -1,6 +1,6 @@
 {
   "name": "acroform-pdf",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Visueller AcroForm-PDF-Editor zum Platzieren und Taggen von Formularfeldern",
   "main": "dist-electron/main.js",
   "homepage": "https://github.com/AniGerm/AcroFormPDF",
@@ -13,6 +13,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.json --noEmit && vite build",
+    "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.json --noEmit",
+    "lint": "npm run typecheck",
+    "preflight": "npm run lint && npm run build",
     "pack": "npm run build && electron-builder --dir",
     "dist": "npm run build && electron-builder --publish never",
     "dist:win": "npm run build && electron-builder --win --publish never",

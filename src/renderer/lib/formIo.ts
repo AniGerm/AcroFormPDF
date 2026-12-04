@@ -10,6 +10,7 @@ import {
 } from 'pdf-lib'
 import {
   createFieldId,
+  type Annotation,
   type CalculateOp,
   type FormField,
   type PageSize,
@@ -152,6 +153,12 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
     if (ctor === 'PDFTextField') {
       const tf = field as ReturnType<typeof form.getTextField>
       const multiline = tf.isMultiline()
+      let value = ''
+      try {
+        value = tf.getText() ?? ''
+      } catch {
+        value = ''
+      }
       for (const w of widgets) {
         const rect = widgetRect(w.dict)
         if (!rect) continue
@@ -171,6 +178,8 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           options: [],
           radioGroup: '',
           exportValue: '',
+          value,
+          checked: false,
           calculateFrom: calc.calculateFrom,
           calculateOp: calc.calculateOp,
           calculateScript: calc.calculateScript,
@@ -179,6 +188,12 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
     } else if (ctor === 'PDFDropdown') {
       const dd = field as ReturnType<typeof form.getDropdown>
       const options = dd.getOptions()
+      let value = ''
+      try {
+        value = dd.getSelected()?.[0] ?? ''
+      } catch {
+        value = ''
+      }
       for (const w of widgets) {
         const rect = widgetRect(w.dict)
         if (!rect) continue
@@ -195,12 +210,21 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           options,
           radioGroup: '',
           exportValue: '',
+          value,
+          checked: false,
           calculateFrom: [],
           calculateOp: null,
           calculateScript: null,
         })
       }
     } else if (ctor === 'PDFCheckBox') {
+      const cb = field as ReturnType<typeof form.getCheckBox>
+      let checked = false
+      try {
+        checked = cb.isChecked()
+      } catch {
+        checked = false
+      }
       for (const w of widgets) {
         const rect = widgetRect(w.dict)
         if (!rect) continue
@@ -217,6 +241,8 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           options: [],
           radioGroup: '',
           exportValue: 'Yes',
+          value: '',
+          checked,
           calculateFrom: [],
           calculateOp: null,
           calculateScript: null,
@@ -225,12 +251,19 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
     } else if (ctor === 'PDFRadioGroup') {
       const rg = field as ReturnType<typeof form.getRadioGroup>
       const options = rg.getOptions()
+      let selected = ''
+      try {
+        selected = rg.getSelected() ?? ''
+      } catch {
+        selected = ''
+      }
       widgets.forEach((w, idx) => {
         const rect = widgetRect(w.dict)
         if (!rect) return
+        const exportValue = options[idx] ?? `Opt${idx + 1}`
         fields.push({
           id: createFieldId(),
-          name: `${name}_${options[idx] ?? idx}`,
+          name: `${name}_${exportValue}`,
           type: 'radio',
           pageIndex: pageIndexForRef(doc, w.dict),
           rect,
@@ -240,7 +273,9 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           multiline: false,
           options: [],
           radioGroup: name,
-          exportValue: options[idx] ?? `Opt${idx + 1}`,
+          exportValue,
+          value: '',
+          checked: selected === exportValue,
           calculateFrom: [],
           calculateOp: null,
           calculateScript: null,
@@ -263,6 +298,8 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           options: [],
           radioGroup: '',
           exportValue: '',
+          value: '',
+          checked: false,
           calculateFrom: [],
           calculateOp: null,
           calculateScript: null,
@@ -279,14 +316,21 @@ async function embedFont(doc: PDFDocument, family: string): Promise<PDFFont> {
   return doc.embedFont(std)
 }
 
-export async function writeFields(
+function hexToRgb(hex: string): { r: number; g: number; b: number } {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  if (!m) return { r: 1, g: 0.92, b: 0.2 }
+  const n = Number.parseInt(m[1], 16)
+  return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255 }
+}
+
+export async function writeDocument(
   sourceBytes: ArrayBuffer,
   fields: FormField[],
+  annotations: Annotation[] = [],
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true })
   const form = doc.getForm()
 
-  // Remove existing fields so we rewrite cleanly from editor state
   for (const existing of [...form.getFields()]) {
     form.removeField(existing)
   }
@@ -303,9 +347,50 @@ export async function writeFields(
     return f
   }
 
-  // Group radios by radioGroup
+  // Draw annotations under form widgets
+  for (const ann of annotations) {
+    const page = pages[ann.pageIndex]
+    if (!page) continue
+    const { r, g, b } = hexToRgb(ann.color || '#ffe066')
+    if (ann.type === 'highlight') {
+      page.drawRectangle({
+        x: ann.rect.x,
+        y: ann.rect.y,
+        width: ann.rect.width,
+        height: ann.rect.height,
+        color: rgb(r, g, b),
+        opacity: 0.38,
+        borderWidth: 0,
+      })
+    } else {
+      page.drawRectangle({
+        x: ann.rect.x,
+        y: ann.rect.y,
+        width: Math.max(ann.rect.width, 120),
+        height: Math.max(ann.rect.height, 40),
+        color: rgb(1, 0.98, 0.82),
+        borderColor: rgb(0.85, 0.7, 0.2),
+        borderWidth: 1,
+        opacity: 0.95,
+      })
+      if (ann.text) {
+        const font = await getFont('Helvetica')
+        page.drawText(ann.text.slice(0, 240), {
+          x: ann.rect.x + 4,
+          y: ann.rect.y + Math.max(ann.rect.height, 40) - 14,
+          size: 9,
+          font,
+          color: rgb(0.2, 0.2, 0.2),
+          maxWidth: Math.max(ann.rect.width, 120) - 8,
+          lineHeight: 11,
+        })
+      }
+    }
+  }
+
   const radios = new Map<string, FormField[]>()
   const others: FormField[] = []
+  const seenNames = new Set<string>()
   for (const f of fields) {
     if (f.type === 'radio') {
       const key = f.radioGroup || f.name
@@ -313,6 +398,9 @@ export async function writeFields(
       list.push(f)
       radios.set(key, list)
     } else {
+      // AcroForm field names must be unique — keep the first occurrence.
+      if (seenNames.has(f.name)) continue
+      seenNames.add(f.name)
       others.push(f)
     }
   }
@@ -340,13 +428,19 @@ export async function writeFields(
       try {
         tf.setFontSize(f.fontSize)
       } catch {
-        /* DA may be widget-local; ignore */
+        /* ignore */
       }
-      // Quadding via low-level
       try {
         tf.acroField.dict.set(PDFName.of('Q'), doc.context.obj(alignToQuadding(f.align)))
       } catch {
         /* ignore */
+      }
+      if (f.value) {
+        try {
+          tf.setText(f.value)
+        } catch {
+          /* ignore */
+        }
       }
       if (f.calculateOp && f.calculateFrom.length > 0) {
         setCalculateAction(doc, tf.acroField.dict, f.calculateOp, f.calculateFrom)
@@ -376,6 +470,13 @@ export async function writeFields(
       } catch {
         /* ignore */
       }
+      if (f.value && f.options.includes(f.value)) {
+        try {
+          dd.select(f.value)
+        } catch {
+          /* ignore */
+        }
+      }
     } else if (f.type === 'checkbox') {
       const cb = form.createCheckBox(f.name)
       cb.addToPage(page, {
@@ -387,8 +488,14 @@ export async function writeFields(
         borderColor: rgb(0.55, 0.58, 0.62),
         backgroundColor: rgb(1, 1, 1),
       })
+      if (f.checked) {
+        try {
+          cb.check()
+        } catch {
+          /* ignore */
+        }
+      }
     } else if (f.type === 'signature') {
-      // pdf-lib has no createSignature(); build a Sig widget manually.
       const context = doc.context
       const dict = context.obj({
         FT: 'Sig',
@@ -425,9 +532,16 @@ export async function writeFields(
         backgroundColor: rgb(1, 1, 1),
       })
     }
+    const selected = groupFields.find((f) => f.checked)
+    if (selected) {
+      try {
+        rg.select(selected.exportValue || selected.name)
+      } catch {
+        /* ignore */
+      }
+    }
   }
 
-  // NeedAppearances so viewers regenerate appearances
   try {
     form.acroForm.dict.set(PDFName.of('NeedAppearances'), doc.context.obj(true))
   } catch {
@@ -435,4 +549,12 @@ export async function writeFields(
   }
 
   return doc.save({ updateFieldAppearances: true })
+}
+
+/** @deprecated Use writeDocument */
+export async function writeFields(
+  sourceBytes: ArrayBuffer,
+  fields: FormField[],
+): Promise<Uint8Array> {
+  return writeDocument(sourceBytes, fields, [])
 }
