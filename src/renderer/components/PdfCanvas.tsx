@@ -9,6 +9,7 @@ import type {
   PageSize,
   PdfPoint,
   PdfRect,
+  SearchHit,
   ToolMode,
 } from '../../shared/types'
 import {
@@ -37,6 +38,9 @@ interface Props {
   gridSize: number
   authorName: string
   scrollToPage: number | null
+  searchHits?: SearchHit[]
+  activeSearchIndex?: number
+  onSelectSearchHit?: (index: number) => void
   onSelect: (ids: string[]) => void
   onSelectAnnotation: (id: string | null) => void
   onChangeFields: (fields: FormField[]) => void
@@ -150,6 +154,9 @@ export default function PdfCanvas({
   gridSize,
   authorName,
   scrollToPage,
+  searchHits = [],
+  activeSearchIndex = -1,
+  onSelectSearchHit,
   onSelect,
   onSelectAnnotation,
   onChangeFields,
@@ -161,6 +168,7 @@ export default function PdfCanvas({
   const [pageCount, setPageCount] = useState(0)
   const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([])
   const pageRefs = useRef<(HTMLDivElement | null)[]>([])
+  const activeHitRef = useRef<HTMLDivElement | null>(null)
   const drag = useRef<DragState | null>(null)
   const [drawPreview, setDrawPreview] = useState<{
     pageIndex: number
@@ -208,6 +216,11 @@ export default function PdfCanvas({
     if (scrollToPage == null) return
     pageRefs.current[scrollToPage]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [scrollToPage])
+
+  useEffect(() => {
+    if (activeSearchIndex < 0) return
+    activeHitRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [activeSearchIndex, searchHits, zoom])
 
   useEffect(() => {
     if (!onPageVisible) return
@@ -731,6 +744,29 @@ export default function PdfCanvas({
               style={{ width: w, height: h }}
             />
             <div className="field-layer">
+              {searchHits.map((hit, hi) => {
+                if (hit.pageIndex !== i || !hit.rect) return null
+                const screen = pdfRectToScreen(hit.rect, size.height, zoom)
+                const active = hi === activeSearchIndex
+                return (
+                  <div
+                    key={`search-${hi}`}
+                    ref={active ? activeHitRef : undefined}
+                    className={`search-hit${active ? ' active' : ''}`}
+                    title={hit.text}
+                    style={{
+                      left: screen.left,
+                      top: screen.top,
+                      width: Math.max(screen.width, 8),
+                      height: Math.max(screen.height, 10),
+                    }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation()
+                      onSelectSearchHit?.(hi)
+                    }}
+                  />
+                )
+              })}
               {annotations
                 .filter((a) => a.pageIndex === i)
                 .map((a) => renderAnn(a, w, size.height))}

@@ -8,8 +8,12 @@ interface Props {
   bookmarks: BookmarkItem[]
   searchQuery: string
   searchHits: SearchHit[]
+  activeSearchIndex: number
   onSearchQuery: (q: string) => void
   onSearch: () => void
+  onSearchNext: () => void
+  onSearchPrev: () => void
+  onGotoHit: (index: number) => void
   onGotoPage: (pageIndex: number) => void
 }
 
@@ -21,8 +25,12 @@ export default function NavPanel({
   bookmarks,
   searchQuery,
   searchHits,
+  activeSearchIndex,
   onSearchQuery,
   onSearch,
+  onSearchNext,
+  onSearchPrev,
+  onGotoHit,
   onGotoPage,
 }: Props) {
   if (!open) return null
@@ -34,13 +42,42 @@ export default function NavPanel({
           value={searchQuery}
           onChange={(e) => onSearchQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') onSearch()
+            if (e.key === 'Enter' || e.key === 'F3') {
+              e.preventDefault()
+              if (e.shiftKey) onSearchPrev()
+              else onSearchNext()
+            }
           }}
           placeholder="Text suchen…"
         />
-        <button type="button" className="btn" style={{ marginTop: 6 }} onClick={onSearch}>
-          Suchen
-        </button>
+        <div className="search-actions">
+          <button type="button" className="btn" onClick={onSearch}>
+            Suchen
+          </button>
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={onSearchPrev}
+            disabled={searchHits.length === 0}
+            title="Vorheriger Treffer (Shift+Enter)"
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={onSearchNext}
+            disabled={searchHits.length === 0}
+            title="Nächster Treffer (Enter)"
+          >
+            ↓
+          </button>
+        </div>
+        {searchHits.length > 0 && (
+          <div className="search-status">
+            Treffer {Math.min(activeSearchIndex + 1, searchHits.length)} von {searchHits.length}
+          </div>
+        )}
       </div>
       {searchHits.length > 0 && (
         <div className="field-list" style={{ marginBottom: 12 }}>
@@ -48,11 +85,13 @@ export default function NavPanel({
             <button
               key={`${h.pageIndex}-${i}`}
               type="button"
-              className="field-list-item"
-              onClick={() => onGotoPage(h.pageIndex)}
+              className={`field-list-item${i === activeSearchIndex ? ' active' : ''}`}
+              onClick={() => onGotoHit(i)}
             >
               <span className="meta">
-                <div className="name">Seite {h.pageIndex + 1}</div>
+                <div className="name">
+                  {i + 1}. Seite {h.pageIndex + 1}
+                </div>
                 <div className="sub">{h.text}</div>
               </span>
             </button>

@@ -83,6 +83,16 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchHits, setSearchHits] = useState<SearchHit[]>([])
+  const [activeSearchIndex, setActiveSearchIndex] = useState(-1)
+  const [lastSearchedQuery, setLastSearchedQuery] = useState('')
+  const searchQueryRef = useRef(searchQuery)
+  const searchHitsRef = useRef(searchHits)
+  const activeSearchIndexRef = useRef(activeSearchIndex)
+  const lastSearchedQueryRef = useRef(lastSearchedQuery)
+  searchQueryRef.current = searchQuery
+  searchHitsRef.current = searchHits
+  activeSearchIndexRef.current = activeSearchIndex
+  lastSearchedQueryRef.current = lastSearchedQuery
   const [thumbnails, setThumbnails] = useState<(string | null)[]>([])
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([])
   const [currentPage, setCurrentPage] = useState(0)
@@ -735,9 +745,55 @@ export default function App() {
     void window.acroform.saveSettings({ lastZoom: zoom })
   }, [zoom])
 
+  function goToSearchHit(index: number) {
+    const hits = searchHitsRef.current
+    if (!hits.length) return
+    const i = ((index % hits.length) + hits.length) % hits.length
+    const hit = hits[i]!
+    setActiveSearchIndex(i)
+    setCurrentPage(hit.pageIndex)
+    setScrollToPage(hit.pageIndex)
+    setTimeout(() => setScrollToPage(null), 400)
+  }
+
   async function runSearch() {
     if (!active) return
-    setSearchHits(await searchPdf(active.data, searchQuery))
+    const q = searchQueryRef.current
+    const hits = await searchPdf(active.data, q)
+    setSearchHits(hits)
+    searchHitsRef.current = hits
+    setLastSearchedQuery(q.trim())
+    lastSearchedQueryRef.current = q.trim()
+    if (hits.length) goToSearchHit(0)
+    else setActiveSearchIndex(-1)
+  }
+
+  function searchNext() {
+    const q = searchQueryRef.current.trim()
+    if (
+      !searchHitsRef.current.length ||
+      q !== lastSearchedQueryRef.current
+    ) {
+      void runSearch()
+      return
+    }
+    goToSearchHit(
+      activeSearchIndexRef.current < 0 ? 0 : activeSearchIndexRef.current + 1,
+    )
+  }
+
+  function searchPrev() {
+    const q = searchQueryRef.current.trim()
+    if (
+      !searchHitsRef.current.length ||
+      q !== lastSearchedQueryRef.current
+    ) {
+      void runSearch()
+      return
+    }
+    goToSearchHit(
+      activeSearchIndexRef.current < 0 ? 0 : activeSearchIndexRef.current - 1,
+    )
   }
 
   function placeFavorite(fav: FavoriteField) {
@@ -792,6 +848,7 @@ export default function App() {
           setSelectedIds([])
           setSelectedAnnotationId(null)
           setSearchHits([])
+          setActiveSearchIndex(-1)
           setCurrentPage(0)
         }}
         onClose={(id) => {
@@ -805,6 +862,8 @@ export default function App() {
             })
             setSelectedIds([])
             setSelectedAnnotationId(null)
+            setSearchHits([])
+            setActiveSearchIndex(-1)
           }
         }}
         onNew={() => void openFiles()}
@@ -819,8 +878,19 @@ export default function App() {
           bookmarks={bookmarks}
           searchQuery={searchQuery}
           searchHits={searchHits}
-          onSearchQuery={setSearchQuery}
+          activeSearchIndex={activeSearchIndex}
+          onSearchQuery={(q) => {
+            setSearchQuery(q)
+            if (!q.trim()) {
+              setSearchHits([])
+              setActiveSearchIndex(-1)
+              setLastSearchedQuery('')
+            }
+          }}
           onSearch={() => void runSearch()}
+          onSearchNext={searchNext}
+          onSearchPrev={searchPrev}
+          onGotoHit={goToSearchHit}
           onGotoPage={(i) => {
             setCurrentPage(i)
             setScrollToPage(i)
@@ -868,6 +938,9 @@ export default function App() {
                 gridSize={settings.gridSize}
                 authorName={settings.authorName}
                 scrollToPage={scrollToPage}
+                searchHits={searchHits}
+                activeSearchIndex={activeSearchIndex}
+                onSelectSearchHit={goToSearchHit}
                 onSelect={setSelectedIds}
                 onSelectAnnotation={setSelectedAnnotationId}
                 onChangeFields={changeFields}

@@ -16,7 +16,7 @@ import { extractFields, writeDocument } from './formIo'
 import { HistoryStack } from './history'
 import { pdfRectToScreen, screenRectToPdf } from './coords'
 import { extractBookmarks } from './outlines'
-import { searchPdf } from './search'
+import { findTextHitsOnPage, searchPdf } from './search'
 import { blankPdf, pdfWithText, toArrayBuffer } from './testPdf'
 
 function ann(partial: Partial<Annotation> & Pick<Annotation, 'type' | 'rect'>): Annotation {
@@ -107,11 +107,27 @@ describe('Office Viewer: Koordinaten, Snap, History, CSV', () => {
 })
 
 describe('Office Viewer: Suche, Bookmarks, Annotationen', () => {
+  it('findTextHitsOnPage findet alle Vorkommen mit Rect', () => {
+    const hits = findTextHitsOnPage(
+      [
+        { str: 'Alpha ', x: 72, y: 700, w: 40, h: 12 },
+        { str: 'Test ', x: 112, y: 700, w: 30, h: 12 },
+        { str: 'und Test Ende', x: 72, y: 680, w: 90, h: 12 },
+      ],
+      'test',
+      0,
+    )
+    expect(hits).toHaveLength(2)
+    expect(hits[0]!.rect).toBeTruthy()
+    expect(hits[0]!.rect!.width).toBeGreaterThan(0)
+    expect(hits[1]!.pageIndex).toBe(0)
+  })
+
   it('searchPdf findet Text über Seiten', async () => {
     const buf = await pdfWithText(
       [
         { text: 'Patientenakte Mustermann', pageIndex: 0, y: 700 },
-        { text: 'Befund Labor', pageIndex: 1, y: 700 },
+        { text: 'Befund Labor Labor', pageIndex: 1, y: 700 },
       ],
       2,
     )
@@ -119,10 +135,12 @@ describe('Office Viewer: Suche, Bookmarks, Annotationen', () => {
     expect(hits.length).toBeGreaterThanOrEqual(1)
     expect(hits[0]!.pageIndex).toBe(0)
     expect(hits[0]!.text.toLowerCase()).toContain('patient')
+    expect(hits[0]!.rect).toBeTruthy()
 
     expect(await searchPdf(buf, '   ')).toEqual([])
     const labor = await searchPdf(buf, 'Labor')
-    expect(labor.some((h) => h.pageIndex === 1)).toBe(true)
+    expect(labor.length).toBeGreaterThanOrEqual(2)
+    expect(labor.every((h) => h.pageIndex === 1)).toBe(true)
   })
 
   it('extractBookmarks liefert leer ohne Outline', async () => {
