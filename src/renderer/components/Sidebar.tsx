@@ -126,7 +126,7 @@ export default function Sidebar(props: Props) {
           <>
             <div className="btn-row" style={{ marginBottom: 10 }}>
               <button type="button" className="btn" onClick={onRecalc}>
-                Berechnungen
+                Berechnungen neu anwenden
               </button>
             </div>
             <FieldHelpLabel

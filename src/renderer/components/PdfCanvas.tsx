@@ -992,17 +992,43 @@ export default function PdfCanvas({
                           />
                         )
                       ) : (
-                        <span className="field-label">
-                          {f.type === 'button'
-                            ? f.buttonLabel || f.name
-                            : f.type === 'checkbox' || f.type === 'radio'
-                              ? `${f.checked ? '☑' : '☐'} ${f.name}`
-                              : f.type === 'signature'
-                                ? f.value || f.name
-                                : f.value
-                                  ? `${f.name}: ${f.value}`
-                                  : f.name}
-                        </span>
+                        (() => {
+                          const fillValue =
+                            f.type === 'button'
+                              ? f.buttonLabel || ''
+                              : f.type === 'checkbox' || f.type === 'radio'
+                                ? f.checked
+                                  ? '☑'
+                                  : '☐'
+                                : f.value || ''
+                          const showPlaceholder =
+                            tool === 'fill' &&
+                            (f.type === 'text' ||
+                              f.type === 'dropdown' ||
+                              f.type === 'listbox' ||
+                              f.type === 'signature') &&
+                            !fillValue
+                          const label = showPlaceholder
+                            ? '—'
+                            : tool === 'fill'
+                              ? fillValue
+                              : f.type === 'button'
+                                ? f.buttonLabel || f.name
+                                : f.type === 'checkbox' || f.type === 'radio'
+                                  ? `${f.checked ? '☑' : '☐'} ${f.name}`
+                                  : f.type === 'signature'
+                                    ? f.value || f.name
+                                    : f.value
+                                      ? `${f.name}: ${f.value}`
+                                      : f.name
+                          return (
+                            <span
+                              className={`field-label${tool === 'fill' ? ' value-only' : ''}${showPlaceholder ? ' placeholder' : ''}`}
+                            >
+                              {label}
+                            </span>
+                          )
+                        })()
                       )}
                       {selected &&
                         tool !== 'fill' &&

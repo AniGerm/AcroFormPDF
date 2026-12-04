@@ -312,7 +312,7 @@ export default function App() {
 
   const changeFields = useCallback(
     (fields: FormField[]) => {
-      patchActive((t) => ({ ...t, fields, dirty: true }))
+      patchActive((t) => ({ ...t, fields: evaluateCalculations(fields), dirty: true }))
     },
     [patchActive],
   )
@@ -962,7 +962,9 @@ export default function App() {
           onUpdateField={(id, patch) =>
             patchActive((t) => ({
               ...t,
-              fields: t.fields.map((f) => (f.id === id ? { ...f, ...patch } : f)),
+              fields: evaluateCalculations(
+                t.fields.map((f) => (f.id === id ? { ...f, ...patch } : f)),
+              ),
               dirty: true,
             }))
           }
