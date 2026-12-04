@@ -26,6 +26,7 @@ import {
 import { HistoryStack } from './lib/history'
 import { searchPdf } from './lib/search'
 import { extractBookmarks } from './lib/outlines'
+import { createFillDemo } from './lib/demoForm'
 import {
   createDocId,
   createFieldId,
@@ -713,6 +714,42 @@ export default function App() {
           setNavOpen(true)
           findFocusRef.current = true
           break
+        case 'open-fill-demo': {
+          setBusy(true)
+          setError(null)
+          try {
+            const demo = await createFillDemo()
+            const sizes = await getPageSizes(demo.data)
+            const id = createDocId()
+            setTabs((prev) => [
+              ...prev,
+              {
+                id,
+                path: null,
+                name: demo.name,
+                data: demo.data,
+                pageSizes: sizes,
+                fields: evaluateCalculations(demo.fields),
+                annotations: [],
+                meta: { ...DEFAULT_DOC_META },
+                dirty: true,
+                viewRotation: 0,
+                history: new HistoryStack(),
+                clipboard: null,
+              },
+            ])
+            setActiveId(id)
+            setSelectedIds([])
+            setSelectedAnnotationId(null)
+            setTool('fill')
+            setNavOpen(true)
+          } catch (e) {
+            setError(e instanceof Error ? e.message : String(e))
+          } finally {
+            setBusy(false)
+          }
+          break
+        }
         default:
           break
       }

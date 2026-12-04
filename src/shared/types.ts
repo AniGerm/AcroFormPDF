@@ -218,6 +218,7 @@ export type MenuAction =
   | 'insert-blank-page'
   | 'delete-selected'
   | 'shortcuts'
+  | 'open-fill-demo'
   | 'toggle-dark'
   | 'toggle-snap'
   | 'toggle-nav'

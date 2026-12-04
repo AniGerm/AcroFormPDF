@@ -18,6 +18,7 @@ const SHORTCUTS: [string, string][] = [
   ['Enter / Shift+Enter', 'Nächster / vorheriger Suchtreffer'],
   ['Delete', 'Auswahl löschen'],
   ['Ctrl/Cmd+= / -', 'Zoom'],
+  ['Hilfe → Befüllen-Demo', 'Öffnet ein Testformular zum Üben von Befüllen'],
 ]
 
 const CALC_OPS: [string, string][] = [

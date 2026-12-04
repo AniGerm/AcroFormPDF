@@ -128,6 +128,10 @@ export function buildAppMenu(win: BrowserWindow | null): void {
       label: 'Hilfe',
       submenu: [
         { label: 'Hilfe…', click: () => send('shortcuts') },
+        {
+          label: 'Befüllen-Demo öffnen',
+          click: () => send('open-fill-demo'),
+        },
         { label: 'Auf Updates prüfen…', click: () => send('check-updates') },
         {
           label: 'GitHub-Repository',
