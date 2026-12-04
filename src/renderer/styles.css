@@ -658,6 +658,11 @@ html[data-theme='dark'] .help-label-tip {
   cursor: text;
 }
 
+.field-box.fillable[data-type='dropdown'],
+.field-box.fillable[data-type='listbox'] {
+  cursor: pointer;
+}
+
 .field-input {
   width: 100%;
   height: 100%;
@@ -669,6 +674,11 @@ html[data-theme='dark'] .help-label-tip {
   resize: none;
   user-select: text;
   border-radius: 2px;
+}
+
+.field-input.field-choice {
+  cursor: pointer;
+  pointer-events: auto;
 }
 
 .tools-scroll {

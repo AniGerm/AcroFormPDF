@@ -875,7 +875,14 @@ export default function PdfCanvas({
                 .map((f) => {
                   const screen = pdfRectToScreen(f.rect, size.height, zoom)
                   const selected = selectedIds.includes(f.id)
-                  const editing = editingId === f.id || (tool === 'fill' && selected)
+                  const choiceFill =
+                    tool === 'fill' &&
+                    !f.readOnly &&
+                    (f.type === 'dropdown' || f.type === 'listbox')
+                  const editing =
+                    editingId === f.id ||
+                    choiceFill ||
+                    (tool === 'fill' && selected && f.type === 'text' && !f.readOnly)
                   return (
                     <div
                       key={f.id}
@@ -914,10 +921,15 @@ export default function PdfCanvas({
                       (f.type === 'text' || f.type === 'dropdown' || f.type === 'listbox') ? (
                         f.type === 'dropdown' ? (
                           <select
-                            className="field-input"
+                            className="field-input field-choice"
                             value={f.value}
-                            autoFocus
+                            autoFocus={editingId === f.id && tool !== 'fill'}
+                            onPointerDown={(e) => {
+                              e.stopPropagation()
+                              onSelect([f.id])
+                            }}
                             onClick={(e) => e.stopPropagation()}
+                            onFocus={() => onSelect([f.id])}
                             onChange={(e) => {
                               commitFields(
                                 fieldsRef.current.map((x) =>
@@ -925,7 +937,9 @@ export default function PdfCanvas({
                                 ),
                               )
                             }}
-                            onBlur={() => setEditingId(null)}
+                            onBlur={() => {
+                              if (tool !== 'fill') setEditingId(null)
+                            }}
                           >
                             <option value="">—</option>
                             {f.options.map((o) => (
@@ -936,11 +950,16 @@ export default function PdfCanvas({
                           </select>
                         ) : f.type === 'listbox' ? (
                           <select
-                            className="field-input"
-                            size={Math.min(4, Math.max(2, f.options.length))}
+                            className="field-input field-choice"
+                            size={Math.min(4, Math.max(2, f.options.length || 2))}
                             value={f.value}
-                            autoFocus
+                            autoFocus={editingId === f.id && tool !== 'fill'}
+                            onPointerDown={(e) => {
+                              e.stopPropagation()
+                              onSelect([f.id])
+                            }}
                             onClick={(e) => e.stopPropagation()}
+                            onFocus={() => onSelect([f.id])}
                             onChange={(e) => {
                               commitFields(
                                 fieldsRef.current.map((x) =>
@@ -948,7 +967,9 @@ export default function PdfCanvas({
                                 ),
                               )
                             }}
-                            onBlur={() => setEditingId(null)}
+                            onBlur={() => {
+                              if (tool !== 'fill') setEditingId(null)
+                            }}
                           >
                             <option value="">—</option>
                             {f.options.map((o) => (
@@ -962,6 +983,7 @@ export default function PdfCanvas({
                             className="field-input"
                             value={f.value}
                             autoFocus
+                            onPointerDown={(e) => e.stopPropagation()}
                             onClick={(e) => e.stopPropagation()}
                             onChange={(e) => {
                               commitFields(
@@ -977,6 +999,7 @@ export default function PdfCanvas({
                             className="field-input"
                             value={f.value}
                             autoFocus
+                            onPointerDown={(e) => e.stopPropagation()}
                             onClick={(e) => e.stopPropagation()}
                             onChange={(e) => {
                               commitFields(
