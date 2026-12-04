@@ -18,6 +18,7 @@ import {
 } from './updates'
 import { buildAppMenu } from './menu'
 import type { AppSettings, FavoriteField } from '../shared/types'
+import { dataUrlToBytes, isJpegDataUrl } from '../shared/dataUrl'
 
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('no-sandbox')
@@ -208,7 +209,7 @@ function registerIpc(): void {
   ipcMain.handle(
     'export-image-dialog',
     async (_e, suggestedName: string, dataUrl: string) => {
-      const isJpeg = dataUrl.startsWith('data:image/jpeg')
+      const isJpeg = isJpegDataUrl(dataUrl)
       const result = await dialog.showSaveDialog(mainWindow!, {
         title: 'Bild exportieren',
         defaultPath: suggestedName,
@@ -219,8 +220,7 @@ function registerIpc(): void {
         ],
       })
       if (result.canceled || !result.filePath) return null
-      const b64 = dataUrl.replace(/^data:image\/\w+;base64,/, '')
-      fs.writeFileSync(result.filePath, Buffer.from(b64, 'base64'))
+      fs.writeFileSync(result.filePath, Buffer.from(dataUrlToBytes(dataUrl)))
       return result.filePath
     },
   )

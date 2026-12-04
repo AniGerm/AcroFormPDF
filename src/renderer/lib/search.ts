@@ -7,7 +7,13 @@ export async function searchPdf(
 ): Promise<SearchHit[]> {
   const q = query.trim().toLowerCase()
   if (!q) return []
-  const pdf = await pdfjs.getDocument({ data: data.slice(0) }).promise
+  const pdf = await pdfjs.getDocument({
+    data: new Uint8Array(data.slice(0)),
+    useSystemFonts: true,
+    isEvalSupported: false,
+    // Node/vitest: avoid worker threads; Electron/Vite still works with this flag.
+    disableWorker: true,
+  } as Parameters<typeof pdfjs.getDocument>[0]).promise
   const hits: SearchHit[] = []
   for (let i = 1; i <= pdf.numPages; i++) {
     const page = await pdf.getPage(i)

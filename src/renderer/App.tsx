@@ -25,6 +25,7 @@ import {
 } from './lib/documentOps'
 import { HistoryStack } from './lib/history'
 import { searchPdf } from './lib/search'
+import { extractBookmarks } from './lib/outlines'
 import {
   createDocId,
   createFieldId,
@@ -260,32 +261,14 @@ export default function App() {
     }
     let cancelled = false
     void (async () => {
-      const pdf = await pdfjs.getDocument({ data: active.data.slice(0) }).promise
+      const pdf = await pdfjs.getDocument({
+        data: new Uint8Array(active.data.slice(0)),
+        useSystemFonts: true,
+        isEvalSupported: false,
+        disableWorker: true,
+      } as Parameters<typeof pdfjs.getDocument>[0]).promise
       const thumbs: (string | null)[] = []
-      const outlines: BookmarkItem[] = []
-      try {
-        const outline = await pdf.getOutline()
-        if (outline) {
-          for (const item of outline.slice(0, 40)) {
-            let pageIndex = 0
-            try {
-              if (item.dest) {
-                const dest =
-                  typeof item.dest === 'string' ? await pdf.getDestination(item.dest) : item.dest
-                if (dest) {
-                  const ref = dest[0]
-                  pageIndex = await pdf.getPageIndex(ref)
-                }
-              }
-            } catch {
-              pageIndex = 0
-            }
-            outlines.push({ title: item.title || 'Lesezeichen', pageIndex })
-          }
-        }
-      } catch {
-        /* no outline */
-      }
+      const outlines = await extractBookmarks(pdf)
       for (let i = 1; i <= pdf.numPages; i++) {
         if (cancelled) return
         const page = await pdf.getPage(i)

@@ -142,7 +142,7 @@ export async function flattenForm(bytes: ArrayBuffer): Promise<Uint8Array> {
   return doc.save()
 }
 
-/** PDF/A-light: strip JS calculate actions best-effort and save. Not a certified PDF/A. */
+/** PDF/A-light: flatten forms best-effort and tag metadata. Not a certified PDF/A. */
 export async function exportPdfALight(bytes: ArrayBuffer): Promise<Uint8Array> {
   const doc = await PDFDocument.load(bytes, { ignoreEncryption: true })
   try {
@@ -151,7 +151,10 @@ export async function exportPdfALight(bytes: ArrayBuffer): Promise<Uint8Array> {
   } catch {
     /* ignore */
   }
+  // pdf-lib overwrites Producer on save — mark via Title/Subject/Creator instead.
   doc.setTitle(doc.getTitle() || 'AcroForm PDF')
+  doc.setSubject('PDF/A-light (AcroForm PDF)')
+  doc.setCreator('AcroForm PDF (PDF/A-light)')
   doc.setProducer('AcroForm PDF (PDF/A-light)')
   return doc.save()
 }

@@ -57,6 +57,28 @@ function xmlEsc(s: string): string {
     .replace(/"/g, '&quot;')
 }
 
+/** Read a PDF literal string `(...)` with escape support; returns end index after `)`. */
+function readPdfLiteral(
+  raw: string,
+  openParenIndex: number,
+): { value: string; end: number } | null {
+  if (raw[openParenIndex] !== '(') return null
+  let i = openParenIndex + 1
+  let out = ''
+  while (i < raw.length) {
+    const ch = raw[i]
+    if (ch === '\\' && i + 1 < raw.length) {
+      out += raw[i + 1]
+      i += 2
+      continue
+    }
+    if (ch === ')') return { value: out, end: i + 1 }
+    out += ch
+    i += 1
+  }
+  return null
+}
+
 /** Best-effort parse of simple FDF/XFDF into name→value map. */
 export function parseFieldValues(raw: string): Record<string, string> {
   const out: Record<string, string> = {}
@@ -66,16 +88,43 @@ export function parseFieldValues(raw: string): Record<string, string> {
     while ((m = re.exec(raw))) out[m[1]] = decodeXml(m[2])
     return out
   }
-  const re = /\/T\s*\(([^)]*)\)\s*\/V\s*(?:\/([^\s/>]+)|\(([^)]*)\))/g
-  let m: RegExpExecArray | null
-  while ((m = re.exec(raw))) {
-    out[unescapePdf(m[1])] = m[2] ? m[2] : unescapePdf(m[3] || '')
+
+  let i = 0
+  while (i < raw.length) {
+    const tIdx = raw.indexOf('/T', i)
+    if (tIdx < 0) break
+    const nameOpen = raw.indexOf('(', tIdx)
+    if (nameOpen < 0) break
+    const nameLit = readPdfLiteral(raw, nameOpen)
+    if (!nameLit) {
+      i = tIdx + 2
+      continue
+    }
+    const vIdx = raw.indexOf('/V', nameLit.end)
+    if (vIdx < 0 || vIdx > nameLit.end + 80) {
+      i = nameLit.end
+      continue
+    }
+    let j = vIdx + 2
+    while (j < raw.length && /\s/.test(raw[j]!)) j += 1
+    if (raw[j] === '/') {
+      let k = j + 1
+      while (k < raw.length && /[^\s/>]/.test(raw[k]!)) k += 1
+      out[nameLit.value] = raw.slice(j + 1, k)
+      i = k
+      continue
+    }
+    if (raw[j] === '(') {
+      const valLit = readPdfLiteral(raw, j)
+      if (valLit) {
+        out[nameLit.value] = valLit.value
+        i = valLit.end
+        continue
+      }
+    }
+    i = nameLit.end
   }
   return out
-}
-
-function unescapePdf(s: string): string {
-  return s.replace(/\\([\\()])/g, '$1')
 }
 
 function decodeXml(s: string): string {

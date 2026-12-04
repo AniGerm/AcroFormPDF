@@ -144,6 +144,40 @@ function baseField(
   return { ...DEFAULT_FIELD, ...partial }
 }
 
+function readFieldMeta(field: {
+  isRequired?: () => boolean
+  isReadOnly?: () => boolean
+  acroField: { dict: PDFDict }
+}): Pick<FormField, 'required' | 'readOnly' | 'tooltip'> {
+  let required = false
+  let readOnly = false
+  let tooltip = ''
+  try {
+    required = field.isRequired?.() ?? false
+  } catch {
+    required = false
+  }
+  try {
+    readOnly = field.isReadOnly?.() ?? false
+  } catch {
+    readOnly = false
+  }
+  try {
+    const tu = field.acroField.dict.lookup(PDFName.of('TU'))
+    if (tu instanceof PDFString) tooltip = tu.decodeText()
+    else if (
+      tu &&
+      typeof (tu as unknown as { decodeText?: () => string }).decodeText ===
+        'function'
+    ) {
+      tooltip = (tu as unknown as { decodeText: () => string }).decodeText()
+    }
+  } catch {
+    tooltip = ''
+  }
+  return { required, readOnly, tooltip }
+}
+
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
   if (!m) return { r: 1, g: 0.92, b: 0.2 }
@@ -199,6 +233,7 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           multiline: tf.isMultiline(),
           value,
           tabOrder: tab,
+          ...readFieldMeta(tf),
           calculateFrom: calc.calculateFrom,
           calculateOp: calc.calculateOp,
           calculateScript: calc.calculateScript,
@@ -228,6 +263,7 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           options: dd.getOptions(),
           value,
           tabOrder: tab,
+          ...readFieldMeta(dd),
         }),
       )
     } else if (ctor === 'PDFOptionList') {
@@ -254,6 +290,7 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           options: ol.getOptions(),
           value,
           tabOrder: tab,
+          ...readFieldMeta(ol),
         }),
       )
     } else if (ctor === 'PDFCheckBox') {
@@ -279,6 +316,7 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           rect,
           checked,
           tabOrder: tab,
+          ...readFieldMeta(cb),
         }),
       )
     } else if (ctor === 'PDFRadioGroup') {
