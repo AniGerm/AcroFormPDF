@@ -20,6 +20,8 @@ import { buildAppMenu } from './menu'
 import type { AppSettings, FavoriteField } from '../shared/types'
 import { dataUrlToBytes, isJpegDataUrl } from '../shared/dataUrl'
 
+app.setName('AcroForm PDF')
+
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('no-sandbox')
   app.commandLine.appendSwitch('disable-gpu-sandbox')

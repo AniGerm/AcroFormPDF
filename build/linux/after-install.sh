@@ -1,23 +1,54 @@
 #!/bin/bash
-set -e
-# Chromium needs SUID chrome-sandbox on some Ubuntu setups
+set -euo pipefail
+
+# Prefer path without spaces; keep legacy "AcroForm PDF" for older packages.
+APP_DIR=""
 for candidate in \
-  "/opt/AcroForm PDF/chrome-sandbox" \
-  "/opt/acroform-pdf/chrome-sandbox" \
-  "/opt/AcroForm-PDF/chrome-sandbox"
+  "/opt/AcroFormPDF" \
+  "/opt/AcroForm-PDF" \
+  "/opt/acroform-pdf" \
+  "/opt/AcroForm PDF"
 do
-  if [ -e "$candidate" ]; then
-    chown root:root "$candidate" || true
-    chmod 4755 "$candidate" || true
+  if [ -x "$candidate/acroform-pdf" ]; then
+    APP_DIR="$candidate"
+    break
   fi
 done
 
-# Ensure menu launches pass --no-sandbox where needed
-for desktop in /usr/share/applications/acroform-pdf.desktop /usr/share/applications/*acroform*.desktop; do
-  [ -f "$desktop" ] || continue
-  if grep -q '^Exec=' "$desktop" && ! grep -q -- '--no-sandbox' "$desktop"; then
-    sed -i -E 's|^Exec=([^ ]+)( .*)?$|Exec=\1 --no-sandbox\2|' "$desktop" || true
-  fi
-done
+if [ -n "$APP_DIR" ] && [ -e "$APP_DIR/chrome-sandbox" ]; then
+  chown root:root "$APP_DIR/chrome-sandbox" || true
+  chmod 4755 "$APP_DIR/chrome-sandbox" || true
+fi
+
+DESKTOP="/usr/share/applications/acroform-pdf.desktop"
+if [ -n "$APP_DIR" ]; then
+  cat > "$DESKTOP" <<EOF
+[Desktop Entry]
+Name=AcroForm PDF
+GenericName=AcroForm PDF Editor
+Comment=Visueller Editor für PDF-Formularfelder
+Exec="${APP_DIR}/acroform-pdf" --no-sandbox %U
+Icon=acroform-pdf
+Terminal=false
+Type=Application
+Categories=Office;
+Keywords=pdf;acroform;formular;t2med;
+StartupWMClass=acroform-pdf
+StartupNotify=true
+MimeType=application/pdf;
+EOF
+  chmod 644 "$DESKTOP" || true
+fi
+
+# Refresh menus / icon theme so GNOME/Ubuntu show the launcher
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+if command -v xdg-desktop-menu >/dev/null 2>&1; then
+  xdg-desktop-menu forceupdate || true
+fi
 
 exit 0
