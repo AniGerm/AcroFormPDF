@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { spawn } from 'node:child_process'
 import {
   loadSettings,
   saveSettings,
@@ -22,7 +23,6 @@ if (process.platform === 'linux') {
   app.commandLine.appendSwitch('no-sandbox')
   app.commandLine.appendSwitch('disable-gpu-sandbox')
 }
-
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.acroformpdf.app')
 }
@@ -43,10 +43,10 @@ function preloadPath(): string {
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
-    width: 1320,
-    height: 860,
-    minWidth: 960,
-    minHeight: 640,
+    width: 1440,
+    height: 900,
+    minWidth: 1024,
+    minHeight: 680,
     title: 'AcroForm PDF',
     backgroundColor: '#f5f5f7',
     show: false,
@@ -65,27 +65,18 @@ function createWindow(): BrowserWindow {
   }
   win.once('ready-to-show', reveal)
   const showFallback = setTimeout(reveal, 2500)
-
   win.webContents.on('did-finish-load', () => {
     clearTimeout(showFallback)
     reveal()
   })
-
   win.webContents.on('did-fail-load', (_e, code, desc, url) => {
     clearTimeout(showFallback)
     console.error('Window load failed:', code, desc, url)
     reveal()
-    void dialog.showErrorBox(
-      'AcroForm PDF',
-      `Die Oberfläche konnte nicht geladen werden.\n\n${desc} (${code})`,
-    )
   })
 
-  if (VITE_DEV_SERVER_URL) {
-    void win.loadURL(VITE_DEV_SERVER_URL)
-  } else {
-    void win.loadFile(path.join(__dirname, '../dist/index.html'))
-  }
+  if (VITE_DEV_SERVER_URL) void win.loadURL(VITE_DEV_SERVER_URL)
+  else void win.loadFile(path.join(__dirname, '../dist/index.html'))
 
   buildAppMenu(win)
   return win
@@ -99,12 +90,11 @@ function registerIpc(): void {
       try {
         setGithubRepo(partial.githubRepo)
       } catch {
-        /* keep previous */
+        /* keep */
       }
     }
     return saveSettings(next)
   })
-
   ipcMain.handle('get-favorites', () => loadFavorites())
   ipcMain.handle('save-favorites', (_e, favorites: FavoriteField[]) =>
     saveFavorites(favorites),
@@ -114,23 +104,23 @@ function registerIpc(): void {
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: 'PDF öffnen',
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
-      properties: ['openFile'],
+      properties: ['openFile', 'multiSelections'],
     })
-    if (result.canceled || !result.filePaths[0]) return null
-    const filePath = result.filePaths[0]
-    const data = fs.readFileSync(filePath)
-    return {
-      path: filePath,
-      data: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
-    }
+    if (result.canceled || !result.filePaths.length) return null
+    return result.filePaths.map((filePath) => {
+      const data = fs.readFileSync(filePath)
+      return {
+        path: filePath,
+        data: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+      }
+    })
   })
 
   ipcMain.handle('read-pdf', async (_e, filePath: string) => {
     if (typeof filePath !== 'string' || !filePath.toLowerCase().endsWith('.pdf')) {
       throw new Error('Ungültiger PDF-Pfad')
     }
-    const resolved = path.resolve(filePath)
-    const data = fs.readFileSync(resolved)
+    const data = fs.readFileSync(path.resolve(filePath))
     return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
   })
 
@@ -182,22 +172,55 @@ function registerIpc(): void {
 
   ipcMain.handle(
     'export-text-dialog',
-    async (
-      _e,
-      suggestedName: string,
-      content: string,
-      kind: 'json' | 'csv',
-    ) => {
+    async (_e, suggestedName: string, content: string, kind: string) => {
+      const filters =
+        kind === 'csv'
+          ? [{ name: 'CSV', extensions: ['csv'] }]
+          : kind === 'fdf'
+            ? [{ name: 'FDF', extensions: ['fdf'] }]
+            : kind === 'xfdf'
+              ? [{ name: 'XFDF', extensions: ['xfdf'] }]
+              : [{ name: 'JSON', extensions: ['json'] }]
       const result = await dialog.showSaveDialog(mainWindow!, {
-        title: kind === 'csv' ? 'Felder als CSV exportieren' : 'Felder als JSON exportieren',
+        title: 'Exportieren',
         defaultPath: suggestedName,
-        filters:
-          kind === 'csv'
-            ? [{ name: 'CSV', extensions: ['csv'] }]
-            : [{ name: 'JSON', extensions: ['json'] }],
+        filters,
       })
       if (result.canceled || !result.filePath) return null
       fs.writeFileSync(result.filePath, content, 'utf8')
+      return result.filePath
+    },
+  )
+
+  ipcMain.handle('import-text-dialog', async (_e, kind: 'fdf' | 'xfdf') => {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: kind === 'fdf' ? 'FDF importieren' : 'XFDF importieren',
+      filters:
+        kind === 'fdf'
+          ? [{ name: 'FDF', extensions: ['fdf'] }]
+          : [{ name: 'XFDF', extensions: ['xfdf', 'xml'] }],
+      properties: ['openFile'],
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    return fs.readFileSync(result.filePaths[0], 'utf8')
+  })
+
+  ipcMain.handle(
+    'export-image-dialog',
+    async (_e, suggestedName: string, dataUrl: string) => {
+      const isJpeg = dataUrl.startsWith('data:image/jpeg')
+      const result = await dialog.showSaveDialog(mainWindow!, {
+        title: 'Bild exportieren',
+        defaultPath: suggestedName,
+        filters: [
+          isJpeg
+            ? { name: 'JPEG', extensions: ['jpg', 'jpeg'] }
+            : { name: 'PNG', extensions: ['png'] },
+        ],
+      })
+      if (result.canceled || !result.filePath) return null
+      const b64 = dataUrl.replace(/^data:image\/\w+;base64,/, '')
+      fs.writeFileSync(result.filePath, Buffer.from(b64, 'base64'))
       return result.filePath
     },
   )
@@ -207,10 +230,7 @@ function registerIpc(): void {
     fs.writeFileSync(tmp, Buffer.from(data))
     const printWin = new BrowserWindow({
       show: false,
-      webPreferences: {
-        plugins: true,
-        sandbox: false,
-      },
+      webPreferences: { plugins: true, sandbox: false },
     })
     try {
       await printWin.loadURL(pathToFileURL(tmp).href)
@@ -229,6 +249,23 @@ function registerIpc(): void {
         /* ignore */
       }
     }
+  })
+
+  ipcMain.handle('email-pdf', async (_e, _filePath: string | null, data: ArrayBuffer) => {
+    // Always use provided bytes so unsaved editor state is included.
+    const attach = path.join(app.getPath('temp'), `acroform-mail-${Date.now()}.pdf`)
+    fs.writeFileSync(attach, Buffer.from(data))
+    if (process.platform === 'linux') {
+      spawn('xdg-email', ['--attach', attach], { detached: true, stdio: 'ignore' }).unref()
+      return true
+    }
+    if (process.platform === 'darwin') {
+      spawn('open', ['-a', 'Mail', attach], { detached: true, stdio: 'ignore' }).unref()
+      return true
+    }
+    // Windows: open folder so user can attach manually
+    shell.showItemInFolder(attach)
+    return true
   })
 
   ipcMain.handle('get-platform', () => process.platform)
@@ -258,13 +295,9 @@ app.whenReady().then(() => {
   }
   registerIpc()
   mainWindow = createWindow()
-
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      mainWindow = createWindow()
-    } else {
-      mainWindow?.show()
-    }
+    if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow()
+    else mainWindow?.show()
   })
 })
 

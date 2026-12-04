@@ -6,16 +6,21 @@ import {
   PDFDict,
   StandardFonts,
   rgb,
+  degrees,
   type PDFFont,
+  type PDFPage,
 } from 'pdf-lib'
 import {
   createFieldId,
+  DEFAULT_FIELD,
   type Annotation,
   type CalculateOp,
+  type DocumentMeta,
   type FormField,
   type PageSize,
   type TextAlign,
 } from '../../shared/types'
+import { applyChrome } from './documentOps'
 
 const FONT_MAP: Record<string, StandardFonts> = {
   Helvetica: StandardFonts.Helvetica,
@@ -32,23 +37,30 @@ function alignToQuadding(align: TextAlign): number {
   return 0
 }
 
-function quaddingToAlign(q: number | undefined): TextAlign {
-  if (q === 1) return 'center'
-  if (q === 2) return 'right'
-  return 'left'
+function asNum(obj: unknown): number | null {
+  if (obj && typeof (obj as { asNumber?: () => number }).asNumber === 'function') {
+    try {
+      return (obj as { asNumber: () => number }).asNumber()
+    } catch {
+      return null
+    }
+  }
+  return null
 }
 
-function asNum(obj: unknown): number {
-  return (obj as { asNumber: () => number }).asNumber()
-}
-
-function widgetRect(widget: PDFDict): { x: number; y: number; width: number; height: number } | null {
+function widgetRect(widget: PDFDict): {
+  x: number
+  y: number
+  width: number
+  height: number
+} | null {
   const rect = widget.lookup(PDFName.of('Rect'))
   if (!(rect instanceof PDFArray) || rect.size() < 4) return null
   const x1 = asNum(rect.get(0))
   const y1 = asNum(rect.get(1))
   const x2 = asNum(rect.get(2))
   const y2 = asNum(rect.get(3))
+  if (x1 == null || y1 == null || x2 == null || y2 == null) return null
   return {
     x: Math.min(x1, x2),
     y: Math.min(y1, y2),
@@ -57,10 +69,7 @@ function widgetRect(widget: PDFDict): { x: number; y: number; width: number; hei
   }
 }
 
-function pageIndexForRef(
-  doc: PDFDocument,
-  widget: PDFDict,
-): number {
+function pageIndexForRef(doc: PDFDocument, widget: PDFDict): number {
   try {
     const pageRef = widget.get(PDFName.of('P'))
     if (!pageRef) return 0
@@ -91,15 +100,17 @@ function readCalculate(fieldDict: PDFDict): {
     const js = c.lookup(PDFName.of('JS'))
     let script = ''
     if (js instanceof PDFString) script = js.decodeText()
-    else if (js && typeof (js as unknown as { decodeText?: () => string }).decodeText === 'function') {
+    else if (
+      js &&
+      typeof (js as unknown as { decodeText?: () => string }).decodeText === 'function'
+    ) {
       script = (js as unknown as { decodeText: () => string }).decodeText()
     }
-    if (!script) {
-      return { calculateFrom: [], calculateOp: null, calculateScript: null }
-    }
-    const simple = /AFSimple_Calculate\s*\(\s*"?(SUM|AVG|PRD|MIN|MAX|SUB)"?\s*,\s*new Array\(([^)]*)\)\s*\)/i.exec(
-      script,
-    )
+    if (!script) return { calculateFrom: [], calculateOp: null, calculateScript: null }
+    const simple =
+      /AFSimple_Calculate\s*\(\s*"?(SUM|AVG|PRD|MIN|MAX|SUB)"?\s*,\s*new Array\(([^)]*)\)\s*\)/i.exec(
+        script,
+      )
     if (simple) {
       const op = simple[1].toUpperCase() as CalculateOp
       const fields = [...simple[2].matchAll(/"([^"]+)"/g)].map((m) => m[1])
@@ -119,13 +130,25 @@ function setCalculateAction(
 ): void {
   const arr = fieldNames.map((n) => `"${n}"`).join(',')
   const script = `AFSimple_Calculate("${op}", new Array(${arr}));`
-  const context = doc.context
-  const jsAction = context.obj({
+  const jsAction = doc.context.obj({
     S: 'JavaScript',
     JS: PDFString.of(script),
   })
-  const aa = context.obj({ C: jsAction })
-  fieldDict.set(PDFName.of('AA'), aa)
+  fieldDict.set(PDFName.of('AA'), doc.context.obj({ C: jsAction }))
+}
+
+function baseField(
+  partial: Partial<FormField> &
+    Pick<FormField, 'id' | 'name' | 'type' | 'pageIndex' | 'rect'>,
+): FormField {
+  return { ...DEFAULT_FIELD, ...partial }
+}
+
+function hexToRgb(hex: string): { r: number; g: number; b: number } {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  if (!m) return { r: 1, g: 0.92, b: 0.2 }
+  const n = Number.parseInt(m[1], 16)
+  return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255 }
 }
 
 export async function getPageSizes(bytes: ArrayBuffer): Promise<PageSize[]> {
@@ -140,6 +163,8 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
   const doc = await PDFDocument.load(bytes, { ignoreEncryption: true })
   const form = doc.getForm()
   const fields: FormField[] = []
+  let tab = 0
+  const seen = new Set<string>()
 
   for (const field of form.getFields()) {
     const name = field.getName()
@@ -147,77 +172,93 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
     const widgets = acro.getWidgets()
     const dict = acro.dict
     const calc = readCalculate(dict)
-
     const ctor = field.constructor.name
+    tab += 1
 
     if (ctor === 'PDFTextField') {
+      if (seen.has(name)) continue
+      seen.add(name)
       const tf = field as ReturnType<typeof form.getTextField>
-      const multiline = tf.isMultiline()
       let value = ''
       try {
         value = tf.getText() ?? ''
       } catch {
         value = ''
       }
-      for (const w of widgets) {
-        const rect = widgetRect(w.dict)
-        if (!rect) continue
-        const da = w.getDefaultAppearance() ?? ''
-        const sizeMatch = /\/(?:Helv|HeBo|Times|TiBo|Cour|CoBo)\s+(\d+(?:\.\d+)?)/.exec(da)
-        const fontSize = sizeMatch ? Number(sizeMatch[1]) : 11
-        fields.push({
+      const w = widgets[0]
+      if (!w) continue
+      const rect = widgetRect(w.dict)
+      if (!rect) continue
+      fields.push(
+        baseField({
           id: createFieldId(),
           name,
           type: 'text',
           pageIndex: pageIndexForRef(doc, w.dict),
           rect,
-          fontSize,
-          fontFamily: 'Helvetica',
-          align: quaddingToAlign(undefined),
-          multiline,
-          options: [],
-          radioGroup: '',
-          exportValue: '',
+          multiline: tf.isMultiline(),
           value,
-          checked: false,
+          tabOrder: tab,
           calculateFrom: calc.calculateFrom,
           calculateOp: calc.calculateOp,
           calculateScript: calc.calculateScript,
-        })
-      }
+        }),
+      )
     } else if (ctor === 'PDFDropdown') {
+      if (seen.has(name)) continue
+      seen.add(name)
       const dd = field as ReturnType<typeof form.getDropdown>
-      const options = dd.getOptions()
       let value = ''
       try {
         value = dd.getSelected()?.[0] ?? ''
       } catch {
         value = ''
       }
-      for (const w of widgets) {
-        const rect = widgetRect(w.dict)
-        if (!rect) continue
-        fields.push({
+      const w = widgets[0]
+      if (!w) continue
+      const rect = widgetRect(w.dict)
+      if (!rect) continue
+      fields.push(
+        baseField({
           id: createFieldId(),
           name,
           type: 'dropdown',
           pageIndex: pageIndexForRef(doc, w.dict),
           rect,
-          fontSize: 11,
-          fontFamily: 'Helvetica',
-          align: 'left',
-          multiline: false,
-          options,
-          radioGroup: '',
-          exportValue: '',
+          options: dd.getOptions(),
           value,
-          checked: false,
-          calculateFrom: [],
-          calculateOp: null,
-          calculateScript: null,
-        })
+          tabOrder: tab,
+        }),
+      )
+    } else if (ctor === 'PDFOptionList') {
+      if (seen.has(name)) continue
+      seen.add(name)
+      const ol = field as ReturnType<typeof form.getOptionList>
+      let value = ''
+      try {
+        value = ol.getSelected()?.[0] ?? ''
+      } catch {
+        value = ''
       }
+      const w = widgets[0]
+      if (!w) continue
+      const rect = widgetRect(w.dict)
+      if (!rect) continue
+      fields.push(
+        baseField({
+          id: createFieldId(),
+          name,
+          type: 'listbox',
+          pageIndex: pageIndexForRef(doc, w.dict),
+          rect,
+          options: ol.getOptions(),
+          value,
+          tabOrder: tab,
+        }),
+      )
     } else if (ctor === 'PDFCheckBox') {
+      if (seen.has(name)) continue
+      seen.add(name)
       const cb = field as ReturnType<typeof form.getCheckBox>
       let checked = false
       try {
@@ -225,29 +266,21 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
       } catch {
         checked = false
       }
-      for (const w of widgets) {
-        const rect = widgetRect(w.dict)
-        if (!rect) continue
-        fields.push({
+      const w = widgets[0]
+      if (!w) continue
+      const rect = widgetRect(w.dict)
+      if (!rect) continue
+      fields.push(
+        baseField({
           id: createFieldId(),
           name,
           type: 'checkbox',
           pageIndex: pageIndexForRef(doc, w.dict),
           rect,
-          fontSize: 11,
-          fontFamily: 'Helvetica',
-          align: 'left',
-          multiline: false,
-          options: [],
-          radioGroup: '',
-          exportValue: 'Yes',
-          value: '',
           checked,
-          calculateFrom: [],
-          calculateOp: null,
-          calculateScript: null,
-        })
-      }
+          tabOrder: tab,
+        }),
+      )
     } else if (ctor === 'PDFRadioGroup') {
       const rg = field as ReturnType<typeof form.getRadioGroup>
       const options = rg.getOptions()
@@ -261,50 +294,55 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
         const rect = widgetRect(w.dict)
         if (!rect) return
         const exportValue = options[idx] ?? `Opt${idx + 1}`
-        fields.push({
+        fields.push(
+          baseField({
+            id: createFieldId(),
+            name: `${name}_${exportValue}`,
+            type: 'radio',
+            pageIndex: pageIndexForRef(doc, w.dict),
+            rect,
+            radioGroup: name,
+            exportValue,
+            checked: selected === exportValue,
+            tabOrder: tab,
+          }),
+        )
+      })
+    } else if (ctor === 'PDFButton') {
+      if (seen.has(name)) continue
+      seen.add(name)
+      const w = widgets[0]
+      if (!w) continue
+      const rect = widgetRect(w.dict)
+      if (!rect) continue
+      fields.push(
+        baseField({
           id: createFieldId(),
-          name: `${name}_${exportValue}`,
-          type: 'radio',
+          name,
+          type: 'button',
           pageIndex: pageIndexForRef(doc, w.dict),
           rect,
-          fontSize: 11,
-          fontFamily: 'Helvetica',
-          align: 'left',
-          multiline: false,
-          options: [],
-          radioGroup: name,
-          exportValue,
-          value: '',
-          checked: selected === exportValue,
-          calculateFrom: [],
-          calculateOp: null,
-          calculateScript: null,
-        })
-      })
+          buttonLabel: name,
+          tabOrder: tab,
+        }),
+      )
     } else if (ctor === 'PDFSignature') {
-      for (const w of widgets) {
-        const rect = widgetRect(w.dict)
-        if (!rect) continue
-        fields.push({
+      if (seen.has(name)) continue
+      seen.add(name)
+      const w = widgets[0]
+      if (!w) continue
+      const rect = widgetRect(w.dict)
+      if (!rect) continue
+      fields.push(
+        baseField({
           id: createFieldId(),
           name,
           type: 'signature',
           pageIndex: pageIndexForRef(doc, w.dict),
           rect,
-          fontSize: 11,
-          fontFamily: 'Helvetica',
-          align: 'left',
-          multiline: false,
-          options: [],
-          radioGroup: '',
-          exportValue: '',
-          value: '',
-          checked: false,
-          calculateFrom: [],
-          calculateOp: null,
-          calculateScript: null,
-        })
-      }
+          tabOrder: tab,
+        }),
+      )
     }
   }
 
@@ -316,21 +354,141 @@ async function embedFont(doc: PDFDocument, family: string): Promise<PDFFont> {
   return doc.embedFont(std)
 }
 
-function hexToRgb(hex: string): { r: number; g: number; b: number } {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
-  if (!m) return { r: 1, g: 0.92, b: 0.2 }
-  const n = Number.parseInt(m[1], 16)
-  return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255 }
+function drawAnnotation(page: PDFPage, ann: Annotation, font: PDFFont): void {
+  const { r, g, b } = hexToRgb(ann.color || '#ffe066')
+  const { x, y, width, height } = ann.rect
+
+  if (ann.type === 'highlight') {
+    page.drawRectangle({
+      x,
+      y,
+      width,
+      height,
+      color: rgb(r, g, b),
+      opacity: 0.38,
+      borderWidth: 0,
+    })
+  } else if (ann.type === 'underline') {
+    page.drawLine({
+      start: { x, y: y + 2 },
+      end: { x: x + width, y: y + 2 },
+      thickness: Math.max(1, ann.strokeWidth || 1.5),
+      color: rgb(r, g, b),
+    })
+  } else if (ann.type === 'strike') {
+    page.drawLine({
+      start: { x, y: y + height / 2 },
+      end: { x: x + width, y: y + height / 2 },
+      thickness: Math.max(1, ann.strokeWidth || 1.5),
+      color: rgb(r, g, b),
+    })
+  } else if (ann.type === 'rect' || ann.type === 'redact') {
+    page.drawRectangle({
+      x,
+      y,
+      width,
+      height,
+      color: ann.type === 'redact' ? rgb(0, 0, 0) : undefined,
+      borderColor: rgb(r, g, b),
+      borderWidth: ann.type === 'redact' ? 0 : Math.max(1, ann.strokeWidth || 1.5),
+      opacity: ann.type === 'redact' ? 1 : 0.15,
+    })
+    if (ann.type === 'redact') {
+      page.drawRectangle({
+        x,
+        y,
+        width,
+        height,
+        color: rgb(0, 0, 0),
+      })
+    }
+  } else if (ann.type === 'ellipse') {
+    page.drawEllipse({
+      x: x + width / 2,
+      y: y + height / 2,
+      xScale: width / 2,
+      yScale: height / 2,
+      borderColor: rgb(r, g, b),
+      borderWidth: Math.max(1, ann.strokeWidth || 1.5),
+      opacity: 0.9,
+    })
+  } else if (ann.type === 'arrow') {
+    page.drawLine({
+      start: { x, y },
+      end: { x: x + width, y: y + height },
+      thickness: Math.max(1.5, ann.strokeWidth || 2),
+      color: rgb(r, g, b),
+    })
+    page.drawCircle({
+      x: x + width,
+      y: y + height,
+      size: 3,
+      color: rgb(r, g, b),
+    })
+  } else if (ann.type === 'ink' && ann.points.length > 1) {
+    for (let i = 1; i < ann.points.length; i++) {
+      page.drawLine({
+        start: ann.points[i - 1],
+        end: ann.points[i],
+        thickness: Math.max(1, ann.strokeWidth || 2),
+        color: rgb(r, g, b),
+        lineCap: 1,
+      })
+    }
+  } else if (ann.type === 'note' || ann.type === 'textbox' || ann.type === 'stamp') {
+    const label =
+      ann.type === 'stamp'
+        ? ann.stampKind === 'approved'
+          ? 'GENEHMIGT'
+          : ann.stampKind === 'draft'
+            ? 'ENTWURF'
+            : ann.stampKind === 'confidential'
+              ? 'VERTRAULICH'
+              : ann.stampKind === 'sign'
+                ? 'UNTERSCHRIFT'
+                : ann.text || 'STEMPEL'
+        : ann.text || (ann.type === 'note' ? 'Notiz' : '')
+    page.drawRectangle({
+      x,
+      y,
+      width: Math.max(width, 80),
+      height: Math.max(height, 28),
+      color: rgb(1, 0.98, 0.82),
+      borderColor: rgb(r, g, b),
+      borderWidth: 1,
+      opacity: 0.95,
+    })
+    if (label) {
+      page.drawText(label.slice(0, 240), {
+        x: x + 4,
+        y: y + Math.max(height, 28) - 14,
+        size: ann.type === 'stamp' ? 12 : 9,
+        font,
+        color: rgb(0.2, 0.2, 0.2),
+        maxWidth: Math.max(width, 80) - 8,
+        lineHeight: 11,
+      })
+    }
+  }
 }
 
 export async function writeDocument(
   sourceBytes: ArrayBuffer,
   fields: FormField[],
   annotations: Annotation[] = [],
+  meta?: DocumentMeta,
 ): Promise<Uint8Array> {
-  const doc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true })
-  const form = doc.getForm()
+  let working = sourceBytes
+  if (meta) {
+    const chrome = await applyChrome(working, meta)
+    working = chrome.buffer.slice(
+      chrome.byteOffset,
+      chrome.byteOffset + chrome.byteLength,
+    ) as ArrayBuffer
+  }
 
+  const doc = await PDFDocument.load(working, { ignoreEncryption: true })
+  const form = doc.getForm()
   for (const existing of [...form.getFields()]) {
     form.removeField(existing)
   }
@@ -347,58 +505,25 @@ export async function writeDocument(
     return f
   }
 
-  // Draw annotations under form widgets
+  const noteFont = await getFont('Helvetica')
   for (const ann of annotations) {
     const page = pages[ann.pageIndex]
     if (!page) continue
-    const { r, g, b } = hexToRgb(ann.color || '#ffe066')
-    if (ann.type === 'highlight') {
-      page.drawRectangle({
-        x: ann.rect.x,
-        y: ann.rect.y,
-        width: ann.rect.width,
-        height: ann.rect.height,
-        color: rgb(r, g, b),
-        opacity: 0.38,
-        borderWidth: 0,
-      })
-    } else {
-      page.drawRectangle({
-        x: ann.rect.x,
-        y: ann.rect.y,
-        width: Math.max(ann.rect.width, 120),
-        height: Math.max(ann.rect.height, 40),
-        color: rgb(1, 0.98, 0.82),
-        borderColor: rgb(0.85, 0.7, 0.2),
-        borderWidth: 1,
-        opacity: 0.95,
-      })
-      if (ann.text) {
-        const font = await getFont('Helvetica')
-        page.drawText(ann.text.slice(0, 240), {
-          x: ann.rect.x + 4,
-          y: ann.rect.y + Math.max(ann.rect.height, 40) - 14,
-          size: 9,
-          font,
-          color: rgb(0.2, 0.2, 0.2),
-          maxWidth: Math.max(ann.rect.width, 120) - 8,
-          lineHeight: 11,
-        })
-      }
-    }
+    drawAnnotation(page, ann, noteFont)
   }
 
   const radios = new Map<string, FormField[]>()
   const others: FormField[] = []
   const seenNames = new Set<string>()
-  for (const f of fields) {
+  const ordered = [...fields].sort((a, b) => a.tabOrder - b.tabOrder || a.name.localeCompare(b.name))
+
+  for (const f of ordered) {
     if (f.type === 'radio') {
       const key = f.radioGroup || f.name
       const list = radios.get(key) ?? []
       list.push(f)
       radios.set(key, list)
     } else {
-      // AcroForm field names must be unique — keep the first occurrence.
       if (seenNames.has(f.name)) continue
       seenNames.add(f.name)
       others.push(f)
@@ -414,6 +539,8 @@ export async function writeDocument(
     if (f.type === 'text') {
       const tf = form.createTextField(f.name)
       if (f.multiline) tf.enableMultiline()
+      if (f.readOnly) tf.enableReadOnly()
+      if (f.required) tf.enableRequired()
       tf.addToPage(page, {
         x,
         y,
@@ -435,6 +562,13 @@ export async function writeDocument(
       } catch {
         /* ignore */
       }
+      if (f.tooltip) {
+        try {
+          tf.acroField.dict.set(PDFName.of('TU'), PDFString.of(f.tooltip))
+        } catch {
+          /* ignore */
+        }
+      }
       if (f.value) {
         try {
           tf.setText(f.value)
@@ -454,6 +588,8 @@ export async function writeDocument(
     } else if (f.type === 'dropdown') {
       const dd = form.createDropdown(f.name)
       if (f.options.length) dd.setOptions(f.options)
+      if (f.readOnly) dd.enableReadOnly()
+      if (f.required) dd.enableRequired()
       dd.addToPage(page, {
         x,
         y,
@@ -477,8 +613,33 @@ export async function writeDocument(
           /* ignore */
         }
       }
+    } else if (f.type === 'listbox') {
+      const ol = form.createOptionList(f.name)
+      if (f.options.length) ol.setOptions(f.options)
+      if (f.readOnly) ol.enableReadOnly()
+      if (f.required) ol.enableRequired()
+      ol.addToPage(page, {
+        x,
+        y,
+        width,
+        height,
+        textColor: rgb(0.1, 0.1, 0.12),
+        backgroundColor: rgb(1, 1, 1),
+        borderColor: rgb(0.55, 0.58, 0.62),
+        borderWidth: 1,
+        font,
+      })
+      if (f.value && f.options.includes(f.value)) {
+        try {
+          ol.select(f.value)
+        } catch {
+          /* ignore */
+        }
+      }
     } else if (f.type === 'checkbox') {
       const cb = form.createCheckBox(f.name)
+      if (f.readOnly) cb.enableReadOnly()
+      if (f.required) cb.enableRequired()
       cb.addToPage(page, {
         x,
         y,
@@ -495,6 +656,19 @@ export async function writeDocument(
           /* ignore */
         }
       }
+    } else if (f.type === 'button') {
+      const btn = form.createButton(f.name)
+      btn.addToPage(f.buttonLabel || f.name, page, {
+        x,
+        y,
+        width,
+        height,
+        textColor: rgb(0.1, 0.1, 0.12),
+        backgroundColor: rgb(0.94, 0.95, 0.97),
+        borderColor: rgb(0.55, 0.58, 0.62),
+        borderWidth: 1,
+        font,
+      })
     } else if (f.type === 'signature') {
       const context = doc.context
       const dict = context.obj({
@@ -505,14 +679,20 @@ export async function writeDocument(
         F: 4,
         P: page.ref,
         Rect: [x, y, x + width, y + height],
-        MK: {
-          BC: [0.55, 0.58, 0.62],
-          BG: [0.98, 0.98, 0.99],
-        },
+        MK: { BC: [0.55, 0.58, 0.62], BG: [0.98, 0.98, 0.99] },
       })
       const ref = context.register(dict)
       page.node.addAnnot(ref)
       form.acroForm.addField(ref)
+      if (f.value) {
+        page.drawText(f.value.slice(0, 80), {
+          x: x + 6,
+          y: y + height / 2 - 4,
+          size: Math.max(10, f.fontSize),
+          font: await getFont('Times'),
+          color: rgb(0.1, 0.15, 0.35),
+        })
+      }
     }
   }
 
@@ -548,13 +728,45 @@ export async function writeDocument(
     /* ignore */
   }
 
+  void degrees
   return doc.save({ updateFieldAppearances: true })
 }
 
-/** @deprecated Use writeDocument */
 export async function writeFields(
   sourceBytes: ArrayBuffer,
   fields: FormField[],
 ): Promise<Uint8Array> {
   return writeDocument(sourceBytes, fields, [])
+}
+
+/** Evaluate simple calculations in-editor for preview. */
+export function evaluateCalculations(fields: FormField[]): FormField[] {
+  const byName = new Map(fields.map((f) => [f.name, f]))
+  return fields.map((f) => {
+    if (!f.calculateOp || !f.calculateFrom.length) return f
+    const nums = f.calculateFrom.map((n) => Number.parseFloat(byName.get(n)?.value || '0') || 0)
+    if (!nums.length) return f
+    let result = 0
+    switch (f.calculateOp) {
+      case 'SUM':
+        result = nums.reduce((a, b) => a + b, 0)
+        break
+      case 'AVG':
+        result = nums.reduce((a, b) => a + b, 0) / nums.length
+        break
+      case 'PRD':
+        result = nums.reduce((a, b) => a * b, 1)
+        break
+      case 'MIN':
+        result = Math.min(...nums)
+        break
+      case 'MAX':
+        result = Math.max(...nums)
+        break
+      case 'SUB':
+        result = nums.slice(1).reduce((a, b) => a - b, nums[0] ?? 0)
+        break
+    }
+    return { ...f, value: String(Math.round(result * 1000) / 1000) }
+  })
 }

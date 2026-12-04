@@ -6,45 +6,62 @@ interface Props {
   tool: ToolMode
   zoom: number
   canSave: boolean
+  canUndo: boolean
+  canRedo: boolean
   onOpen: () => void
   onSave: () => void
-  onSaveAs: () => void
   onPrint: () => void
+  onUndo: () => void
+  onRedo: () => void
   onTool: (tool: ToolMode) => void
   onZoom: (zoom: number) => void
   onSettings: () => void
-  onExportJson: () => void
-  onExportCsv: () => void
+  onToggleNav: () => void
 }
 
 const TOOLS: { id: ToolMode; label: string; title: string }[] = [
-  { id: 'select', label: 'Auswahl', title: 'Auswählen / verschieben' },
-  { id: 'fill', label: 'Befüllen', title: 'In Felder tippen / anklicken' },
-  { id: 'text', label: 'Text', title: 'Textfeld platzieren' },
-  { id: 'dropdown', label: 'Liste', title: 'Dropdown platzieren' },
-  { id: 'checkbox', label: 'Check', title: 'Checkbox platzieren' },
-  { id: 'radio', label: 'Radio', title: 'Radio-Button platzieren' },
-  { id: 'signature', label: 'Signatur', title: 'Signaturfeld platzieren' },
-  { id: 'highlight', label: 'Markieren', title: 'Textmarkierung zeichnen' },
-  { id: 'note', label: 'Notiz', title: 'Notiz-Markierung setzen' },
+  { id: 'select', label: 'Auswahl', title: 'Auswählen' },
+  { id: 'fill', label: 'Befüllen', title: 'Felder befüllen' },
+  { id: 'text', label: 'Text', title: 'Textfeld' },
+  { id: 'dropdown', label: 'Liste', title: 'Dropdown' },
+  { id: 'listbox', label: 'Listbox', title: 'Listenfeld' },
+  { id: 'checkbox', label: 'Check', title: 'Checkbox' },
+  { id: 'radio', label: 'Radio', title: 'Radio' },
+  { id: 'button', label: 'Button', title: 'Schaltfläche' },
+  { id: 'signature', label: 'Signatur', title: 'Signaturfeld' },
+  { id: 'highlight', label: 'Markieren', title: 'Highlighter' },
+  { id: 'underline', label: 'Unterstr.', title: 'Unterstreichen' },
+  { id: 'strike', label: 'Durchstr.', title: 'Durchstreichen' },
+  { id: 'note', label: 'Notiz', title: 'Notiz' },
+  { id: 'textbox', label: 'Textbox', title: 'Textannotation' },
+  { id: 'ink', label: 'Stift', title: 'Freihand' },
+  { id: 'rect', label: 'Rechteck', title: 'Rechteck' },
+  { id: 'ellipse', label: 'Ellipse', title: 'Ellipse' },
+  { id: 'arrow', label: 'Pfeil', title: 'Pfeil' },
+  { id: 'stamp', label: 'Stempel', title: 'Stempel' },
+  { id: 'redact', label: 'Schwärzen', title: 'Schwärzung' },
 ]
 
-export default function Toolbar({
-  fileName,
-  dirty,
-  tool,
-  zoom,
-  canSave,
-  onOpen,
-  onSave,
-  onSaveAs,
-  onPrint,
-  onTool,
-  onZoom,
-  onSettings,
-  onExportJson,
-  onExportCsv,
-}: Props) {
+export default function Toolbar(props: Props) {
+  const {
+    fileName,
+    dirty,
+    tool,
+    zoom,
+    canSave,
+    canUndo,
+    canRedo,
+    onOpen,
+    onSave,
+    onPrint,
+    onUndo,
+    onRedo,
+    onTool,
+    onZoom,
+    onSettings,
+    onToggleNav,
+  } = props
+
   return (
     <header className="toolbar">
       <div className="brand">
@@ -53,56 +70,26 @@ export default function Toolbar({
       </div>
 
       <div className="toolbar-group">
-        <button type="button" className="tool-btn" onClick={onOpen} title="PDF öffnen">
+        <button type="button" className="tool-btn" onClick={onToggleNav} title="Navigation">
+          Nav
+        </button>
+        <button type="button" className="tool-btn" onClick={onOpen}>
           <span className="label">Öffnen</span>
         </button>
-        <button
-          type="button"
-          className="tool-btn primary"
-          onClick={onSave}
-          disabled={!canSave}
-          title="Speichern"
-        >
+        <button type="button" className="tool-btn primary" onClick={onSave} disabled={!canSave}>
           <span className="label">Speichern</span>
         </button>
-        <button
-          type="button"
-          className="tool-btn"
-          onClick={onSaveAs}
-          disabled={!canSave}
-          title="Speichern unter"
-        >
-          <span className="label">Unter…</span>
-        </button>
-        <button
-          type="button"
-          className="tool-btn"
-          onClick={onPrint}
-          disabled={!canSave}
-          title="Drucken"
-        >
+        <button type="button" className="tool-btn" onClick={onPrint} disabled={!canSave}>
           <span className="label">Drucken</span>
         </button>
       </div>
 
       <div className="toolbar-group">
-        <button
-          type="button"
-          className="tool-btn"
-          onClick={onExportJson}
-          disabled={!canSave}
-          title="Felder als JSON exportieren"
-        >
-          <span className="label">JSON</span>
+        <button type="button" className="tool-btn" onClick={onUndo} disabled={!canUndo} title="Rückgängig">
+          ↶
         </button>
-        <button
-          type="button"
-          className="tool-btn"
-          onClick={onExportCsv}
-          disabled={!canSave}
-          title="Felder als CSV exportieren"
-        >
-          <span className="label">CSV</span>
+        <button type="button" className="tool-btn" onClick={onRedo} disabled={!canRedo} title="Wiederholen">
+          ↷
         </button>
       </div>
 
@@ -134,30 +121,23 @@ export default function Toolbar({
         <button
           type="button"
           className="tool-btn"
-          title="Verkleinern"
-          onClick={() => onZoom(Math.max(0.5, Math.round((zoom - 0.1) * 10) / 10))}
+          onClick={() => onZoom(Math.max(0.4, Math.round((zoom - 0.1) * 10) / 10))}
         >
           −
         </button>
-        <button
-          type="button"
-          className="tool-btn"
-          title="Zoom zurücksetzen"
-          onClick={() => onZoom(1.15)}
-        >
+        <button type="button" className="tool-btn" onClick={() => onZoom(1.15)}>
           <span className="label">{Math.round(zoom * 100)}%</span>
         </button>
         <button
           type="button"
           className="tool-btn"
-          title="Vergrößern"
-          onClick={() => onZoom(Math.min(3, Math.round((zoom + 0.1) * 10) / 10))}
+          onClick={() => onZoom(Math.min(4, Math.round((zoom + 0.1) * 10) / 10))}
         >
           +
         </button>
       </div>
 
-      <button type="button" className="tool-btn" onClick={onSettings} title="Einstellungen">
+      <button type="button" className="tool-btn" onClick={onSettings}>
         <span className="label">Einstellungen</span>
       </button>
     </header>

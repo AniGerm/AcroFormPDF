@@ -6,6 +6,11 @@ import type {
   UpdateStatus,
 } from '../shared/types'
 
+export interface OpenedPdf {
+  path: string
+  data: ArrayBuffer
+}
+
 const api = {
   getSettings: (): Promise<AppSettings> => ipcRenderer.invoke('get-settings'),
   saveSettings: (partial: Partial<AppSettings>): Promise<AppSettings> =>
@@ -13,8 +18,7 @@ const api = {
   getFavorites: (): Promise<FavoriteField[]> => ipcRenderer.invoke('get-favorites'),
   saveFavorites: (favorites: FavoriteField[]): Promise<FavoriteField[]> =>
     ipcRenderer.invoke('save-favorites', favorites),
-  openPdfDialog: (): Promise<{ path: string; data: ArrayBuffer } | null> =>
-    ipcRenderer.invoke('open-pdf-dialog'),
+  openPdfDialog: (): Promise<OpenedPdf[] | null> => ipcRenderer.invoke('open-pdf-dialog'),
   readPdf: (filePath: string): Promise<ArrayBuffer> =>
     ipcRenderer.invoke('read-pdf', filePath),
   savePdfDialog: (
@@ -30,10 +34,16 @@ const api = {
   exportTextDialog: (
     suggestedName: string,
     content: string,
-    kind: 'json' | 'csv',
+    kind: string,
   ): Promise<string | null> =>
     ipcRenderer.invoke('export-text-dialog', suggestedName, content, kind),
+  importTextDialog: (kind: 'fdf' | 'xfdf'): Promise<string | null> =>
+    ipcRenderer.invoke('import-text-dialog', kind),
+  exportImageDialog: (suggestedName: string, dataUrl: string): Promise<string | null> =>
+    ipcRenderer.invoke('export-image-dialog', suggestedName, dataUrl),
   printPdf: (data: ArrayBuffer): Promise<boolean> => ipcRenderer.invoke('print-pdf', data),
+  emailPdf: (filePath: string | null, data: ArrayBuffer): Promise<boolean> =>
+    ipcRenderer.invoke('email-pdf', filePath, data),
   getPlatform: (): Promise<string> => ipcRenderer.invoke('get-platform'),
   getVersion: (): Promise<string> => ipcRenderer.invoke('get-version'),
   revealInFolder: (filePath: string): Promise<void> =>
@@ -51,5 +61,4 @@ const api = {
 }
 
 contextBridge.exposeInMainWorld('acroform', api)
-
 export type AcroFormApi = typeof api

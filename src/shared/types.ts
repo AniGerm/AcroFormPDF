@@ -1,10 +1,28 @@
-export type FieldType = 'text' | 'dropdown' | 'checkbox' | 'radio' | 'signature'
+export type FieldType =
+  | 'text'
+  | 'dropdown'
+  | 'listbox'
+  | 'checkbox'
+  | 'radio'
+  | 'signature'
+  | 'button'
 
 export type TextAlign = 'left' | 'center' | 'right'
-
 export type CalculateOp = 'SUM' | 'AVG' | 'PRD' | 'MIN' | 'MAX' | 'SUB'
+export type FieldFormat = 'none' | 'number' | 'date' | 'percent'
 
-export type AnnotationType = 'highlight' | 'note'
+export type AnnotationType =
+  | 'highlight'
+  | 'note'
+  | 'underline'
+  | 'strike'
+  | 'ink'
+  | 'rect'
+  | 'ellipse'
+  | 'arrow'
+  | 'stamp'
+  | 'textbox'
+  | 'redact'
 
 /** Rectangle in PDF user space (origin bottom-left), points. */
 export interface PdfRect {
@@ -12,6 +30,11 @@ export interface PdfRect {
   y: number
   width: number
   height: number
+}
+
+export interface PdfPoint {
+  x: number
+  y: number
 }
 
 export interface FormField {
@@ -25,16 +48,18 @@ export interface FormField {
   align: TextAlign
   multiline: boolean
   options: string[]
-  /** Shared name for radio button groups (AcroForm field name). */
   radioGroup: string
   exportValue: string
-  /** Preview / test fill value written into the PDF on save. */
   value: string
   checked: boolean
-  /** Field names that feed a simple AFSimple_Calculate. */
+  required: boolean
+  readOnly: boolean
+  tooltip: string
+  format: FieldFormat
+  tabOrder: number
+  buttonLabel: string
   calculateFrom: string[]
   calculateOp: CalculateOp | null
-  /** Raw calculate JS preserved from existing PDFs when not a simple formula. */
   calculateScript: string | null
 }
 
@@ -45,6 +70,12 @@ export interface Annotation {
   rect: PdfRect
   color: string
   text: string
+  author: string
+  createdAt: string
+  /** Ink stroke in PDF coords. */
+  points: PdfPoint[]
+  strokeWidth: number
+  stampKind: 'approved' | 'draft' | 'confidential' | 'sign' | 'custom'
 }
 
 export interface FavoriteField {
@@ -58,19 +89,41 @@ export interface FavoriteField {
   options: string[]
   radioGroup: string
   exportValue: string
+  required?: boolean
+  tooltip?: string
+  format?: FieldFormat
   label?: string
+}
+
+export interface DocumentMeta {
+  headerText: string
+  footerText: string
+  watermarkText: string
+  watermarkOpacity: number
 }
 
 export interface AppSettings {
   githubRepo: string
   lastZoom: number
   checkUpdatesOnStart: boolean
+  darkMode: boolean
+  snapToGrid: boolean
+  gridSize: number
+  authorName: string
+  fitMode: FitMode
 }
+
+export type FitMode = 'custom' | 'width' | 'page'
 
 export const DEFAULT_SETTINGS: AppSettings = {
   githubRepo: 'AniGerm/AcroFormPDF',
   lastZoom: 1.15,
   checkUpdatesOnStart: true,
+  darkMode: false,
+  snapToGrid: true,
+  gridSize: 8,
+  authorName: '',
+  fitMode: 'custom',
 }
 
 export const DEFAULT_FIELD: Omit<FormField, 'id' | 'name' | 'pageIndex' | 'rect'> = {
@@ -84,38 +137,91 @@ export const DEFAULT_FIELD: Omit<FormField, 'id' | 'name' | 'pageIndex' | 'rect'
   exportValue: 'Yes',
   value: '',
   checked: false,
+  required: false,
+  readOnly: false,
+  tooltip: '',
+  format: 'none',
+  tabOrder: 0,
+  buttonLabel: 'OK',
   calculateFrom: [],
   calculateOp: null,
   calculateScript: null,
 }
 
+export const DEFAULT_DOC_META: DocumentMeta = {
+  headerText: '',
+  footerText: '',
+  watermarkText: '',
+  watermarkOpacity: 0.18,
+}
+
 export type ToolMode =
   | 'select'
+  | 'fill'
   | 'text'
   | 'dropdown'
+  | 'listbox'
   | 'checkbox'
   | 'radio'
   | 'signature'
+  | 'button'
   | 'highlight'
   | 'note'
-  | 'fill'
+  | 'underline'
+  | 'strike'
+  | 'ink'
+  | 'rect'
+  | 'ellipse'
+  | 'arrow'
+  | 'stamp'
+  | 'textbox'
+  | 'redact'
 
 export type MenuAction =
   | 'open'
   | 'save'
   | 'save-as'
+  | 'close-tab'
   | 'print'
   | 'export-fields-json'
   | 'export-fields-csv'
+  | 'export-fdf'
+  | 'export-xfdf'
+  | 'import-fdf'
+  | 'import-xfdf'
   | 'export-favorites'
   | 'import-favorites'
+  | 'export-png'
+  | 'export-jpeg'
+  | 'export-pdfa'
+  | 'flatten'
+  | 'merge'
+  | 'extract-pages'
+  | 'email'
+  | 'undo'
+  | 'redo'
+  | 'copy'
+  | 'paste'
+  | 'select-all'
   | 'settings'
   | 'check-updates'
   | 'reveal'
   | 'zoom-in'
   | 'zoom-out'
   | 'zoom-reset'
+  | 'fit-width'
+  | 'fit-page'
+  | 'rotate-view-cw'
+  | 'rotate-view-ccw'
+  | 'rotate-page-cw'
+  | 'delete-page'
+  | 'insert-blank-page'
   | 'delete-selected'
+  | 'shortcuts'
+  | 'toggle-dark'
+  | 'toggle-snap'
+  | 'toggle-nav'
+  | 'find'
 
 export interface UpdateStatus {
   phase: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'error'
@@ -134,6 +240,26 @@ export interface PageSize {
   height: number
 }
 
+export interface BookmarkItem {
+  title: string
+  pageIndex: number
+  children?: BookmarkItem[]
+}
+
+export interface SearchHit {
+  pageIndex: number
+  text: string
+  /** Approximate rect in PDF coords for first match glyph cluster. */
+  rect: PdfRect | null
+}
+
+export interface EditorSnapshot {
+  fields: FormField[]
+  annotations: Annotation[]
+  meta: DocumentMeta
+  pageOrder: number[] | null
+}
+
 export function createFieldId(): string {
   return `f_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 }
@@ -142,33 +268,53 @@ export function createAnnotationId(): string {
   return `a_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 }
 
+export function createDocId(): string {
+  return `d_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+}
+
 export function defaultFieldName(type: FieldType, existing: string[]): string {
-  const base =
-    type === 'text'
-      ? 'Text'
-      : type === 'dropdown'
-        ? 'Auswahl'
-        : type === 'checkbox'
-          ? 'Check'
-          : type === 'radio'
-            ? 'Radio'
-            : 'Signatur'
+  const base: Record<FieldType, string> = {
+    text: 'Text',
+    dropdown: 'Auswahl',
+    listbox: 'Liste',
+    checkbox: 'Check',
+    radio: 'Radio',
+    signature: 'Signatur',
+    button: 'Button',
+  }
   let n = 1
-  let name = `${base}${n}`
+  let name = `${base[type]}${n}`
   const set = new Set(existing)
   while (set.has(name)) {
     n += 1
-    name = `${base}${n}`
+    name = `${base[type]}${n}`
   }
   return name
 }
 
 export function fieldsToCsv(fields: FormField[]): string {
-  const header = 'name,type,page,value,options,radioGroup'
+  const header =
+    'name,type,page,value,options,radioGroup,required,readOnly,tooltip,format,tabOrder'
   const rows = fields.map((f) => {
     const opts = f.options.join('|').replaceAll('"', '""')
     const value = (f.value || (f.checked ? 'Yes' : '')).replaceAll('"', '""')
-    return `"${f.name}","${f.type}",${f.pageIndex + 1},"${value}","${opts}","${f.radioGroup}"`
+    const tip = f.tooltip.replaceAll('"', '""')
+    return `"${f.name}","${f.type}",${f.pageIndex + 1},"${value}","${opts}","${f.radioGroup}",${f.required},${f.readOnly},"${tip}","${f.format}",${f.tabOrder}`
   })
   return [header, ...rows].join('\n')
+}
+
+export function snapValue(v: number, grid: number, enabled: boolean): number {
+  if (!enabled || grid <= 0) return v
+  return Math.round(v / grid) * grid
+}
+
+export function snapRect(rect: PdfRect, grid: number, enabled: boolean): PdfRect {
+  if (!enabled) return rect
+  return {
+    x: snapValue(rect.x, grid, true),
+    y: snapValue(rect.y, grid, true),
+    width: Math.max(grid, snapValue(rect.width, grid, true)),
+    height: Math.max(grid, snapValue(rect.height, grid, true)),
+  }
 }

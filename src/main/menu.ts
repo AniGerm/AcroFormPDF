@@ -6,7 +6,6 @@ export function buildAppMenu(win: BrowserWindow | null): void {
     if (!win || win.isDestroyed()) return
     win.webContents.send('menu-action', action)
   }
-
   const isMac = process.platform === 'darwin'
 
   const template: Electron.MenuItemConstructorOptions[] = [
@@ -31,49 +30,37 @@ export function buildAppMenu(win: BrowserWindow | null): void {
     {
       label: 'Datei',
       submenu: [
-        {
-          label: 'Öffnen…',
-          accelerator: 'CmdOrCtrl+O',
-          click: () => send('open'),
-        },
-        {
-          label: 'Speichern',
-          accelerator: 'CmdOrCtrl+S',
-          click: () => send('save'),
-        },
+        { label: 'Öffnen…', accelerator: 'CmdOrCtrl+O', click: () => send('open') },
+        { label: 'Speichern', accelerator: 'CmdOrCtrl+S', click: () => send('save') },
         {
           label: 'Speichern unter…',
           accelerator: 'CmdOrCtrl+Shift+S',
           click: () => send('save-as'),
         },
+        { label: 'Tab schließen', accelerator: 'CmdOrCtrl+W', click: () => send('close-tab') },
         { type: 'separator' },
-        {
-          label: 'Drucken…',
-          accelerator: 'CmdOrCtrl+P',
-          click: () => send('print'),
-        },
+        { label: 'Drucken…', accelerator: 'CmdOrCtrl+P', click: () => send('print') },
+        { label: 'Per E-Mail senden…', click: () => send('email') },
         { type: 'separator' },
-        {
-          label: 'Felder exportieren (JSON)…',
-          click: () => send('export-fields-json'),
-        },
-        {
-          label: 'Felder exportieren (CSV)…',
-          click: () => send('export-fields-csv'),
-        },
-        {
-          label: 'Favoriten exportieren…',
-          click: () => send('export-favorites'),
-        },
-        {
-          label: 'Favoriten importieren…',
-          click: () => send('import-favorites'),
-        },
+        { label: 'PDFs zusammenführen…', click: () => send('merge') },
+        { label: 'Seiten extrahieren…', click: () => send('extract-pages') },
+        { label: 'Formular flatten…', click: () => send('flatten') },
         { type: 'separator' },
-        {
-          label: 'Im Ordner zeigen',
-          click: () => send('reveal'),
-        },
+        { label: 'Felder → JSON…', click: () => send('export-fields-json') },
+        { label: 'Felder → CSV…', click: () => send('export-fields-csv') },
+        { label: 'Felder → FDF…', click: () => send('export-fdf') },
+        { label: 'Felder → XFDF…', click: () => send('export-xfdf') },
+        { label: 'FDF importieren…', click: () => send('import-fdf') },
+        { label: 'XFDF importieren…', click: () => send('import-xfdf') },
+        { type: 'separator' },
+        { label: 'Seite als PNG…', click: () => send('export-png') },
+        { label: 'Seite als JPEG…', click: () => send('export-jpeg') },
+        { label: 'PDF/A-light exportieren…', click: () => send('export-pdfa') },
+        { type: 'separator' },
+        { label: 'Favoriten exportieren…', click: () => send('export-favorites') },
+        { label: 'Favoriten importieren…', click: () => send('import-favorites') },
+        { type: 'separator' },
+        { label: 'Im Ordner zeigen', click: () => send('reveal') },
         ...(isMac
           ? []
           : [
@@ -91,39 +78,48 @@ export function buildAppMenu(win: BrowserWindow | null): void {
     {
       label: 'Bearbeiten',
       submenu: [
-        { role: 'undo', label: 'Rückgängig' },
-        { role: 'redo', label: 'Wiederholen' },
+        { label: 'Rückgängig', accelerator: 'CmdOrCtrl+Z', click: () => send('undo') },
+        {
+          label: 'Wiederholen',
+          accelerator: 'CmdOrCtrl+Shift+Z',
+          click: () => send('redo'),
+        },
         { type: 'separator' },
-        { role: 'cut', label: 'Ausschneiden' },
-        { role: 'copy', label: 'Kopieren' },
-        { role: 'paste', label: 'Einfügen' },
-        { role: 'selectAll', label: 'Alles auswählen' },
-        { type: 'separator' },
+        { label: 'Kopieren', accelerator: 'CmdOrCtrl+C', click: () => send('copy') },
+        { label: 'Einfügen', accelerator: 'CmdOrCtrl+V', click: () => send('paste') },
+        { label: 'Alles auswählen', accelerator: 'CmdOrCtrl+A', click: () => send('select-all') },
         {
           label: 'Auswahl löschen',
           accelerator: 'Delete',
           click: () => send('delete-selected'),
         },
+        { type: 'separator' },
+        { label: 'Suchen…', accelerator: 'CmdOrCtrl+F', click: () => send('find') },
+      ],
+    },
+    {
+      label: 'Seite',
+      submenu: [
+        { label: 'Leere Seite einfügen', click: () => send('insert-blank-page') },
+        { label: 'Seite löschen', click: () => send('delete-page') },
+        { label: 'Seite drehen (90°)', click: () => send('rotate-page-cw') },
       ],
     },
     {
       label: 'Ansicht',
       submenu: [
-        {
-          label: 'Vergrößern',
-          accelerator: 'CmdOrCtrl+=',
-          click: () => send('zoom-in'),
-        },
-        {
-          label: 'Verkleinern',
-          accelerator: 'CmdOrCtrl+-',
-          click: () => send('zoom-out'),
-        },
-        {
-          label: 'Zoom zurücksetzen',
-          accelerator: 'CmdOrCtrl+0',
-          click: () => send('zoom-reset'),
-        },
+        { label: 'Vergrößern', accelerator: 'CmdOrCtrl+=', click: () => send('zoom-in') },
+        { label: 'Verkleinern', accelerator: 'CmdOrCtrl+-', click: () => send('zoom-out') },
+        { label: 'Zoom zurücksetzen', accelerator: 'CmdOrCtrl+0', click: () => send('zoom-reset') },
+        { label: 'Seitenbreite', click: () => send('fit-width') },
+        { label: 'Ganze Seite', click: () => send('fit-page') },
+        { type: 'separator' },
+        { label: 'Ansicht drehen CW', click: () => send('rotate-view-cw') },
+        { label: 'Ansicht drehen CCW', click: () => send('rotate-view-ccw') },
+        { type: 'separator' },
+        { label: 'Navigation ein/aus', accelerator: 'CmdOrCtrl+B', click: () => send('toggle-nav') },
+        { label: 'Raster-Snap', click: () => send('toggle-snap') },
+        { label: 'Dunkelmodus', click: () => send('toggle-dark') },
         { type: 'separator' },
         { role: 'togglefullscreen', label: 'Vollbild' },
       ],
@@ -131,10 +127,8 @@ export function buildAppMenu(win: BrowserWindow | null): void {
     {
       label: 'Hilfe',
       submenu: [
-        {
-          label: 'Auf Updates prüfen…',
-          click: () => send('check-updates'),
-        },
+        { label: 'Tastenkürzel…', click: () => send('shortcuts') },
+        { label: 'Auf Updates prüfen…', click: () => send('check-updates') },
         {
           label: 'GitHub-Repository',
           click: () => {

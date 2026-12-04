@@ -1,44 +1,100 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import * as pdfjs from 'pdfjs-dist'
 import Toolbar from './components/Toolbar'
 import PdfCanvas from './components/PdfCanvas'
 import Sidebar from './components/Sidebar'
 import SettingsModal from './components/SettingsModal'
-import { extractFields, getPageSizes, writeDocument } from './lib/formIo'
+import DocTabs from './components/DocTabs'
+import NavPanel from './components/NavPanel'
+import ShortcutsModal from './components/ShortcutsModal'
+import { extractFields, evaluateCalculations, getPageSizes, writeDocument } from './lib/formIo'
 import {
+  applyValuesToFields,
+  fieldsToFdf,
+  fieldsToXfdf,
+  parseFieldValues,
+} from './lib/fdf'
+import {
+  deletePages,
+  extractPages,
+  flattenForm,
+  insertBlankPage,
+  mergePdfs,
+  exportPdfALight,
+  rotatePages,
+} from './lib/documentOps'
+import { HistoryStack } from './lib/history'
+import { searchPdf } from './lib/search'
+import {
+  createDocId,
+  createFieldId,
+  DEFAULT_DOC_META,
+  DEFAULT_FIELD,
   DEFAULT_SETTINGS,
   fieldsToCsv,
   type Annotation,
   type AppSettings,
+  type BookmarkItem,
+  type DocumentMeta,
   type FavoriteField,
   type FormField,
   type MenuAction,
   type PageSize,
+  type SearchHit,
   type ToolMode,
 } from '../shared/types'
 
+interface DocTab {
+  id: string
+  path: string | null
+  name: string
+  data: ArrayBuffer
+  pageSizes: PageSize[]
+  fields: FormField[]
+  annotations: Annotation[]
+  meta: DocumentMeta
+  dirty: boolean
+  viewRotation: 0 | 90 | 180 | 270
+  history: HistoryStack
+  clipboard: FormField[] | null
+}
+
+function fileTitle(path: string | null, fallback = 'Unbenannt.pdf') {
+  if (!path) return fallback
+  return path.split(/[/\\]/).pop() || fallback
+}
+
 export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
-  const [pdfPath, setPdfPath] = useState<string | null>(null)
-  const [pdfData, setPdfData] = useState<ArrayBuffer | null>(null)
-  const [pageSizes, setPageSizes] = useState<PageSize[]>([])
-  const [fields, setFields] = useState<FormField[]>([])
-  const [annotations, setAnnotations] = useState<Annotation[]>([])
-  const [selectedIds, setSelectedIds] = useState<string[]>([])
-  const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null)
+  const [tabs, setTabs] = useState<DocTab[]>([])
+  const [activeId, setActiveId] = useState<string | null>(null)
   const [tool, setTool] = useState<ToolMode>('select')
   const [zoom, setZoom] = useState(1.15)
-  const [dirty, setDirty] = useState(false)
-  const [sidebarTab, setSidebarTab] = useState<'fields' | 'favorites' | 'marks'>('fields')
-  const [favorites, setFavorites] = useState<FavoriteField[]>([])
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null)
   const [pendingFavorite, setPendingFavorite] = useState<FormField | null>(null)
+  const [sidebarTab, setSidebarTab] = useState<'fields' | 'marks' | 'favorites' | 'doc'>('fields')
+  const [favorites, setFavorites] = useState<FavoriteField[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [navOpen, setNavOpen] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchHits, setSearchHits] = useState<SearchHit[]>([])
+  const [thumbnails, setThumbnails] = useState<(string | null)[]>([])
+  const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([])
+  const [currentPage, setCurrentPage] = useState(0)
+  const [scrollToPage, setScrollToPage] = useState<number | null>(null)
+  const [canUndo, setCanUndo] = useState(false)
+  const [canRedo, setCanRedo] = useState(false)
+  const findFocusRef = useRef(false)
 
-  const fileName = useMemo(() => {
-    if (!pdfPath) return null
-    return pdfPath.split(/[/\\]/).pop() ?? pdfPath
-  }, [pdfPath])
+  const active = useMemo(() => tabs.find((t) => t.id === activeId) ?? null, [tabs, activeId])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = settings.darkMode ? 'dark' : 'light'
+  }, [settings.darkMode])
 
   useEffect(() => {
     void (async () => {
@@ -46,27 +102,63 @@ export default function App() {
       setSettings(s)
       setZoom(s.lastZoom || 1.15)
       setFavorites(await window.acroform.getFavorites())
-      if (s.checkUpdatesOnStart) {
-        void window.acroform.checkUpdate().catch(() => undefined)
-      }
+      if (s.checkUpdatesOnStart) void window.acroform.checkUpdate().catch(() => undefined)
     })()
   }, [])
 
-  const loadPdf = useCallback(async (path: string, data: ArrayBuffer) => {
+  const patchActive = useCallback(
+    (fn: (doc: DocTab) => DocTab, pushHistory = true) => {
+      setTabs((prev) =>
+        prev.map((t) => {
+          if (t.id !== activeId) return t
+          if (pushHistory) {
+            t.history.push({
+              fields: t.fields,
+              annotations: t.annotations,
+              meta: t.meta,
+              pageOrder: null,
+            })
+          }
+          const next = fn(t)
+          setCanUndo(next.history.canUndo)
+          setCanRedo(next.history.canRedo)
+          return next
+        }),
+      )
+    },
+    [activeId],
+  )
+
+  const openFiles = useCallback(async () => {
+    const result = await window.acroform.openPdfDialog()
+    if (!result?.length) return
     setBusy(true)
     setError(null)
     try {
-      const copy = data.slice(0)
-      const sizes = await getPageSizes(copy)
-      const extracted = await extractFields(copy)
-      setPdfPath(path)
-      setPdfData(copy)
-      setPageSizes(sizes)
-      setFields(extracted)
-      setAnnotations([])
+      const created: DocTab[] = []
+      for (const file of result) {
+        const copy = file.data.slice(0)
+        const sizes = await getPageSizes(copy)
+        const fields = await extractFields(copy)
+        created.push({
+          id: createDocId(),
+          path: file.path,
+          name: fileTitle(file.path),
+          data: copy,
+          pageSizes: sizes,
+          fields,
+          annotations: [],
+          meta: { ...DEFAULT_DOC_META },
+          dirty: false,
+          viewRotation: 0,
+          history: new HistoryStack(),
+          clipboard: null,
+        })
+      }
+      setTabs((prev) => [...prev, ...created])
+      setActiveId(created[created.length - 1]?.id ?? null)
       setSelectedIds([])
       setSelectedAnnotationId(null)
-      setDirty(false)
       setTool('select')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -75,178 +167,178 @@ export default function App() {
     }
   }, [])
 
-  const openPdf = useCallback(async () => {
-    const result = await window.acroform.openPdfDialog()
-    if (!result) return
-    await loadPdf(result.path, result.data)
-  }, [loadPdf])
-
-  const changeFields = useCallback((next: FormField[]) => {
-    setFields(next)
-    setDirty(true)
-  }, [])
-
-  const changeAnnotations = useCallback((next: Annotation[]) => {
-    setAnnotations(next)
-    setDirty(true)
-  }, [])
-
-  const updateField = useCallback((id: string, patch: Partial<FormField>) => {
-    setFields((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)))
-    setDirty(true)
-  }, [])
-
-  const updateAnnotation = useCallback((id: string, patch: Partial<Annotation>) => {
-    setAnnotations((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a)))
-    setDirty(true)
-  }, [])
-
-  const deleteSelected = useCallback(() => {
-    if (selectedAnnotationId) {
-      setAnnotations((prev) => prev.filter((a) => a.id !== selectedAnnotationId))
-      setSelectedAnnotationId(null)
-      setDirty(true)
-      return
-    }
-    if (selectedIds.length) {
-      setFields((prev) => prev.filter((f) => !selectedIds.includes(f.id)))
-      setSelectedIds([])
-      setDirty(true)
-    }
-  }, [selectedAnnotationId, selectedIds])
-
-  const buildPdfBytes = useCallback(async () => {
-    if (!pdfData) return null
-    const bytes = await writeDocument(pdfData.slice(0), fields, annotations)
+  const buildBytes = useCallback(async (doc: DocTab) => {
+    const bytes = await writeDocument(doc.data.slice(0), doc.fields, doc.annotations, doc.meta)
     return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
-  }, [pdfData, fields, annotations])
+  }, [])
 
   const save = useCallback(
     async (saveAs: boolean) => {
-      if (!pdfData) return
+      if (!active) return
       setBusy(true)
       setError(null)
       try {
-        const buffer = await buildPdfBytes()
-        if (!buffer) return
-        let path = pdfPath
+        const buffer = await buildBytes(active)
+        let path = active.path
         if (saveAs || !path) {
-          path = await window.acroform.savePdfDialog(fileName || 'formular.pdf', buffer)
+          path = await window.acroform.savePdfDialog(active.name || 'formular.pdf', buffer)
         } else {
           path = await window.acroform.savePdf(path, buffer)
         }
         if (!path) return
-        setPdfPath(path)
         const fresh = buffer.slice(0)
-        setPdfData(fresh)
-        setPageSizes(await getPageSizes(fresh))
-        // Annotations are baked into page content on save — clear overlay
-        // so the next save does not redraw them a second time.
-        setAnnotations([])
-        setSelectedAnnotationId(null)
-        // Re-extract fields (values persist in the PDF)
+        const sizes = await getPageSizes(fresh)
+        let fields = active.fields
         try {
-          setFields(await extractFields(fresh))
+          fields = await extractFields(fresh)
         } catch {
-          /* keep editor fields */
+          /* keep */
         }
-        setDirty(false)
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === active.id
+              ? {
+                  ...t,
+                  path,
+                  name: fileTitle(path),
+                  data: fresh,
+                  pageSizes: sizes,
+                  fields,
+                  annotations: [],
+                  // Chrome (header/footer/watermark) is baked into bytes — clear to avoid stacking.
+                  meta: { ...DEFAULT_DOC_META },
+                  dirty: false,
+                }
+              : t,
+          ),
+        )
+        setSelectedAnnotationId(null)
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e))
       } finally {
         setBusy(false)
       }
     },
-    [buildPdfBytes, fileName, pdfData, pdfPath],
+    [active, buildBytes],
   )
 
-  const printPdf = useCallback(async () => {
-    if (!pdfData) return
-    setBusy(true)
-    setError(null)
-    try {
-      const buffer = await buildPdfBytes()
-      if (!buffer) return
-      await window.acroform.printPdf(buffer)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusy(false)
+  const replaceActiveBytes = useCallback(
+    async (bytes: Uint8Array, markDirty = true) => {
+      if (!active) return
+      const buffer = bytes.buffer.slice(
+        bytes.byteOffset,
+        bytes.byteOffset + bytes.byteLength,
+      ) as ArrayBuffer
+      const sizes = await getPageSizes(buffer)
+      let fields: FormField[] = []
+      try {
+        fields = await extractFields(buffer)
+      } catch {
+        fields = active.fields
+      }
+      patchActive(
+        (t) => ({
+          ...t,
+          data: buffer,
+          pageSizes: sizes,
+          fields,
+          annotations: [],
+          dirty: markDirty,
+        }),
+        true,
+      )
+    },
+    [active, patchActive],
+  )
+
+  // Thumbnails when active doc changes
+  useEffect(() => {
+    if (!active) {
+      setThumbnails([])
+      setBookmarks([])
+      return
     }
-  }, [buildPdfBytes, pdfData])
-
-  const exportFieldsJson = useCallback(async () => {
-    const base = (fileName || 'formular').replace(/\.pdf$/i, '')
-    await window.acroform.exportTextDialog(
-      `${base}-felder.json`,
-      JSON.stringify(fields, null, 2),
-      'json',
-    )
-  }, [fields, fileName])
-
-  const exportFieldsCsv = useCallback(async () => {
-    const base = (fileName || 'formular').replace(/\.pdf$/i, '')
-    await window.acroform.exportTextDialog(`${base}-felder.csv`, fieldsToCsv(fields), 'csv')
-  }, [fields, fileName])
-
-  async function persistFavorites(next: FavoriteField[]) {
-    setFavorites(next)
-    await window.acroform.saveFavorites(next)
-  }
-
-  function placeFavorite(fav: FavoriteField) {
-    setTool('select')
-    setPendingFavorite({
-      id: fav.id,
-      name: fav.name,
-      type: fav.type,
-      pageIndex: 0,
-      rect: { x: 0, y: 0, width: 0, height: 0 },
-      fontSize: fav.fontSize,
-      fontFamily: fav.fontFamily,
-      align: fav.align,
-      multiline: fav.multiline,
-      options: [...fav.options],
-      radioGroup: fav.radioGroup,
-      exportValue: fav.exportValue,
-      value: '',
-      checked: false,
-      calculateFrom: [],
-      calculateOp: null,
-      calculateScript: null,
-    })
-    setSidebarTab('fields')
-  }
-
-  async function exportFavorites() {
-    await window.acroform.exportFavoritesDialog(favorites)
-  }
-
-  async function importFavorites() {
-    const imported = await window.acroform.importFavoritesDialog()
-    if (!imported) return
-    const merged = [...imported, ...favorites]
-    const seen = new Set<string>()
-    const unique: FavoriteField[] = []
-    for (const f of merged) {
-      const key = `${f.type}:${f.name}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      unique.push(f)
+    let cancelled = false
+    void (async () => {
+      const pdf = await pdfjs.getDocument({ data: active.data.slice(0) }).promise
+      const thumbs: (string | null)[] = []
+      const outlines: BookmarkItem[] = []
+      try {
+        const outline = await pdf.getOutline()
+        if (outline) {
+          for (const item of outline.slice(0, 40)) {
+            let pageIndex = 0
+            try {
+              if (item.dest) {
+                const dest =
+                  typeof item.dest === 'string' ? await pdf.getDestination(item.dest) : item.dest
+                if (dest) {
+                  const ref = dest[0]
+                  pageIndex = await pdf.getPageIndex(ref)
+                }
+              }
+            } catch {
+              pageIndex = 0
+            }
+            outlines.push({ title: item.title || 'Lesezeichen', pageIndex })
+          }
+        }
+      } catch {
+        /* no outline */
+      }
+      for (let i = 1; i <= pdf.numPages; i++) {
+        if (cancelled) return
+        const page = await pdf.getPage(i)
+        const viewport = page.getViewport({ scale: 0.2 })
+        const canvas = document.createElement('canvas')
+        canvas.width = viewport.width
+        canvas.height = viewport.height
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          thumbs.push(null)
+          continue
+        }
+        await page.render({ canvasContext: ctx, viewport }).promise
+        thumbs.push(canvas.toDataURL('image/jpeg', 0.7))
+      }
+      if (!cancelled) {
+        setThumbnails(thumbs)
+        setBookmarks(outlines)
+      }
+    })()
+    return () => {
+      cancelled = true
     }
-    await persistFavorites(unique)
-  }
+  }, [active?.id, active?.data])
 
-  async function saveSettings(partial: Partial<AppSettings>) {
-    const next = await window.acroform.saveSettings(partial)
-    setSettings(next)
-  }
+  useEffect(() => {
+    if (!active) {
+      setCanUndo(false)
+      setCanRedo(false)
+      return
+    }
+    setCanUndo(active.history.canUndo)
+    setCanRedo(active.history.canRedo)
+  }, [active])
+
+  const changeFields = useCallback(
+    (fields: FormField[]) => {
+      patchActive((t) => ({ ...t, fields, dirty: true }))
+    },
+    [patchActive],
+  )
+  const changeAnnotations = useCallback(
+    (annotations: Annotation[]) => {
+      patchActive((t) => ({ ...t, annotations, dirty: true }))
+    },
+    [patchActive],
+  )
 
   const handleMenu = useCallback(
-    (action: MenuAction) => {
+    async (action: MenuAction) => {
       switch (action) {
         case 'open':
-          void openPdf()
+          void openFiles()
           break
         case 'save':
           void save(false)
@@ -254,156 +346,552 @@ export default function App() {
         case 'save-as':
           void save(true)
           break
+        case 'close-tab':
+          if (!activeId) break
+          if (active?.dirty && !window.confirm('Ungespeicherte Änderungen verwerfen?')) break
+          setTabs((prev) => prev.filter((t) => t.id !== activeId))
+          setActiveId((id) => {
+            const rest = tabs.filter((t) => t.id !== id)
+            return rest[rest.length - 1]?.id ?? null
+          })
+          setSelectedIds([])
+          setSelectedAnnotationId(null)
+          break
         case 'print':
-          void printPdf()
+          if (!active) break
+          setBusy(true)
+          try {
+            await window.acroform.printPdf(await buildBytes(active))
+          } catch (e) {
+            setError(e instanceof Error ? e.message : String(e))
+          } finally {
+            setBusy(false)
+          }
+          break
+        case 'email':
+          if (!active) break
+          await window.acroform.emailPdf(active.path, await buildBytes(active))
           break
         case 'export-fields-json':
-          void exportFieldsJson()
+          if (!active) break
+          await window.acroform.exportTextDialog(
+            `${active.name.replace(/\.pdf$/i, '')}-felder.json`,
+            JSON.stringify(active.fields, null, 2),
+            'json',
+          )
           break
         case 'export-fields-csv':
-          void exportFieldsCsv()
+          if (!active) break
+          await window.acroform.exportTextDialog(
+            `${active.name.replace(/\.pdf$/i, '')}-felder.csv`,
+            fieldsToCsv(active.fields),
+            'csv',
+          )
           break
+        case 'export-fdf':
+          if (!active) break
+          await window.acroform.exportTextDialog(
+            `${active.name.replace(/\.pdf$/i, '')}.fdf`,
+            fieldsToFdf(active.fields, active.name),
+            'fdf',
+          )
+          break
+        case 'export-xfdf':
+          if (!active) break
+          await window.acroform.exportTextDialog(
+            `${active.name.replace(/\.pdf$/i, '')}.xfdf`,
+            fieldsToXfdf(active.fields, active.name),
+            'xfdf',
+          )
+          break
+        case 'import-fdf':
+        case 'import-xfdf': {
+          if (!active) break
+          const raw = await window.acroform.importTextDialog(
+            action === 'import-fdf' ? 'fdf' : 'xfdf',
+          )
+          if (!raw) break
+          const values = parseFieldValues(raw)
+          patchActive((t) => ({
+            ...t,
+            fields: applyValuesToFields(t.fields, values),
+            dirty: true,
+          }))
+          break
+        }
         case 'export-favorites':
-          void exportFavorites()
+          await window.acroform.exportFavoritesDialog(favorites)
           break
-        case 'import-favorites':
-          void importFavorites()
+        case 'import-favorites': {
+          const imported = await window.acroform.importFavoritesDialog()
+          if (!imported) break
+          const merged = [...imported, ...favorites]
+          const seen = new Set<string>()
+          const unique: FavoriteField[] = []
+          for (const f of merged) {
+            const key = `${f.type}:${f.name}`
+            if (seen.has(key)) continue
+            seen.add(key)
+            unique.push(f)
+          }
+          setFavorites(unique)
+          await window.acroform.saveFavorites(unique)
+          break
+        }
+        case 'export-png':
+        case 'export-jpeg': {
+          if (!active) break
+          const page = await pdfjs
+            .getDocument({ data: active.data.slice(0) })
+            .promise.then((p) => p.getPage(currentPage + 1))
+          const viewport = page.getViewport({ scale: 2 })
+          const canvas = document.createElement('canvas')
+          canvas.width = viewport.width
+          canvas.height = viewport.height
+          const ctx = canvas.getContext('2d')
+          if (!ctx) break
+          await page.render({ canvasContext: ctx, viewport }).promise
+          const jpeg = action === 'export-jpeg'
+          const dataUrl = canvas.toDataURL(jpeg ? 'image/jpeg' : 'image/png', 0.92)
+          await window.acroform.exportImageDialog(
+            `${active.name.replace(/\.pdf$/i, '')}-s${currentPage + 1}.${jpeg ? 'jpg' : 'png'}`,
+            dataUrl,
+          )
+          break
+        }
+        case 'export-pdfa': {
+          if (!active) break
+          const built = await buildBytes(active)
+          const out = await exportPdfALight(built)
+          const buffer = out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer
+          await window.acroform.savePdfDialog(
+            `${active.name.replace(/\.pdf$/i, '')}-pdfa-light.pdf`,
+            buffer,
+          )
+          break
+        }
+        case 'flatten': {
+          if (!active) break
+          const built = await buildBytes(active)
+          const out = await flattenForm(built)
+          await replaceActiveBytes(out)
+          break
+        }
+        case 'merge': {
+          const files = await window.acroform.openPdfDialog()
+          if (!files?.length) break
+          const parts = active ? [await buildBytes(active), ...files.map((f) => f.data)] : files.map((f) => f.data)
+          const merged = await mergePdfs(parts)
+          const buffer = merged.buffer.slice(
+            merged.byteOffset,
+            merged.byteOffset + merged.byteLength,
+          ) as ArrayBuffer
+          const sizes = await getPageSizes(buffer)
+          const fields = await extractFields(buffer)
+          const tab: DocTab = {
+            id: createDocId(),
+            path: null,
+            name: 'zusammengefuegt.pdf',
+            data: buffer,
+            pageSizes: sizes,
+            fields,
+            annotations: [],
+            meta: { ...DEFAULT_DOC_META },
+            dirty: true,
+            viewRotation: 0,
+            history: new HistoryStack(),
+            clipboard: null,
+          }
+          setTabs((prev) => [...prev, tab])
+          setActiveId(tab.id)
+          break
+        }
+        case 'extract-pages': {
+          if (!active) break
+          const raw = window.prompt(
+            'Seiten extrahieren (z.B. 1-3,5):',
+            String(currentPage + 1),
+          )
+          if (!raw) break
+          const indexes: number[] = []
+          for (const part of raw.split(',')) {
+            if (part.includes('-')) {
+              const [a, b] = part.split('-').map((n) => Number(n.trim()))
+              for (let i = a; i <= b; i++) indexes.push(i - 1)
+            } else {
+              indexes.push(Number(part.trim()) - 1)
+            }
+          }
+          const valid = indexes.filter((i) => i >= 0 && i < active.pageSizes.length)
+          if (!valid.length) break
+          const out = await extractPages(active.data, valid)
+          const buffer = out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer
+          const sizes = await getPageSizes(buffer)
+          const fields = await extractFields(buffer)
+          const tab: DocTab = {
+            id: createDocId(),
+            path: null,
+            name: `${active.name.replace(/\.pdf$/i, '')}-auszug.pdf`,
+            data: buffer,
+            pageSizes: sizes,
+            fields,
+            annotations: [],
+            meta: { ...DEFAULT_DOC_META },
+            dirty: true,
+            viewRotation: 0,
+            history: new HistoryStack(),
+            clipboard: null,
+          }
+          setTabs((prev) => [...prev, tab])
+          setActiveId(tab.id)
+          break
+        }
+        case 'undo': {
+          if (!active) break
+          const snap = active.history.undo({
+            fields: active.fields,
+            annotations: active.annotations,
+            meta: active.meta,
+            pageOrder: null,
+          })
+          if (!snap) break
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === active.id
+                ? {
+                    ...t,
+                    fields: snap.fields,
+                    annotations: snap.annotations,
+                    meta: snap.meta,
+                    dirty: true,
+                  }
+                : t,
+            ),
+          )
+          break
+        }
+        case 'redo': {
+          if (!active) break
+          const snap = active.history.redo({
+            fields: active.fields,
+            annotations: active.annotations,
+            meta: active.meta,
+            pageOrder: null,
+          })
+          if (!snap) break
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === active.id
+                ? {
+                    ...t,
+                    fields: snap.fields,
+                    annotations: snap.annotations,
+                    meta: snap.meta,
+                    dirty: true,
+                  }
+                : t,
+            ),
+          )
+          break
+        }
+        case 'copy':
+          if (!active || !selectedIds.length) break
+          patchActive(
+            (t) => ({
+              ...t,
+              clipboard: t.fields.filter((f) => selectedIds.includes(f.id)),
+            }),
+            false,
+          )
+          break
+        case 'paste':
+          if (!active?.clipboard?.length) break
+          patchActive((t) => {
+            const names = t.fields.map((f) => f.name)
+            const pasted = t.clipboard!.map((f) => ({
+              ...f,
+              id: createFieldId(),
+              name: defaultPasteName(f.name, names),
+              rect: { ...f.rect, x: f.rect.x + 12, y: f.rect.y - 12 },
+            }))
+            return { ...t, fields: [...t.fields, ...pasted], dirty: true }
+          })
+          break
+        case 'select-all':
+          if (!active) break
+          setSelectedIds(active.fields.map((f) => f.id))
+          break
+        case 'delete-selected':
+          if (!active) break
+          patchActive((t) => ({
+            ...t,
+            fields: t.fields.filter((f) => !selectedIds.includes(f.id)),
+            annotations: t.annotations.filter((a) => a.id !== selectedAnnotationId),
+            dirty: true,
+          }))
+          setSelectedIds([])
+          setSelectedAnnotationId(null)
           break
         case 'settings':
         case 'check-updates':
           setSettingsOpen(true)
           break
+        case 'shortcuts':
+          setShortcutsOpen(true)
+          break
         case 'reveal':
-          if (pdfPath) void window.acroform.revealInFolder(pdfPath)
+          if (active?.path) void window.acroform.revealInFolder(active.path)
           break
         case 'zoom-in':
-          setZoom((z) => Math.min(3, Math.round((z + 0.1) * 10) / 10))
+          setZoom((z) => Math.min(4, Math.round((z + 0.1) * 10) / 10))
           break
         case 'zoom-out':
-          setZoom((z) => Math.max(0.5, Math.round((z - 0.1) * 10) / 10))
+          setZoom((z) => Math.max(0.4, Math.round((z - 0.1) * 10) / 10))
           break
         case 'zoom-reset':
           setZoom(1.15)
           break
-        case 'delete-selected':
-          deleteSelected()
+        case 'fit-width':
+          if (active?.pageSizes[0]) {
+            const pane = document.querySelector('.canvas-pane') as HTMLElement | null
+            const w = pane?.clientWidth || 800
+            setZoom(Math.max(0.4, (w - 64) / active.pageSizes[0].width))
+          }
+          break
+        case 'fit-page':
+          if (active?.pageSizes[0]) {
+            const pane = document.querySelector('.canvas-pane') as HTMLElement | null
+            const w = pane?.clientWidth || 800
+            const h = pane?.clientHeight || 600
+            const zx = (w - 64) / active.pageSizes[0].width
+            const zy = (h - 64) / active.pageSizes[0].height
+            setZoom(Math.max(0.4, Math.min(zx, zy)))
+          }
+          break
+        case 'rotate-view-cw':
+          patchActive(
+            (t) => ({
+              ...t,
+              viewRotation: ((t.viewRotation + 90) % 360) as 0 | 90 | 180 | 270,
+            }),
+            false,
+          )
+          break
+        case 'rotate-view-ccw':
+          patchActive(
+            (t) => ({
+              ...t,
+              viewRotation: ((t.viewRotation + 270) % 360) as 0 | 90 | 180 | 270,
+            }),
+            false,
+          )
+          break
+        case 'rotate-page-cw':
+          if (!active) break
+          {
+            const baked = await buildBytes(active)
+            await replaceActiveBytes(await rotatePages(baked, [currentPage], 90))
+          }
+          break
+        case 'delete-page':
+          if (!active || active.pageSizes.length <= 1) break
+          {
+            const baked = await buildBytes(active)
+            await replaceActiveBytes(await deletePages(baked, [currentPage]))
+          }
+          break
+        case 'insert-blank-page':
+          if (!active) break
+          {
+            const baked = await buildBytes(active)
+            await replaceActiveBytes(
+              await insertBlankPage(baked, currentPage + 1, active.pageSizes[currentPage]),
+            )
+          }
+          break
+        case 'toggle-dark':
+          void window.acroform.saveSettings({ darkMode: !settings.darkMode }).then(setSettings)
+          break
+        case 'toggle-snap':
+          void window.acroform
+            .saveSettings({ snapToGrid: !settings.snapToGrid })
+            .then(setSettings)
+          break
+        case 'toggle-nav':
+          setNavOpen((v) => !v)
+          break
+        case 'find':
+          setNavOpen(true)
+          findFocusRef.current = true
           break
         default:
           break
       }
     },
     [
-      deleteSelected,
-      exportFieldsCsv,
-      exportFieldsJson,
+      active,
+      activeId,
+      buildBytes,
+      currentPage,
       favorites,
-      openPdf,
-      pdfPath,
-      printPdf,
+      openFiles,
+      patchActive,
+      replaceActiveBytes,
       save,
+      selectedAnnotationId,
+      selectedIds,
+      settings.darkMode,
+      settings.snapToGrid,
+      tabs,
     ],
   )
 
-  useEffect(() => {
-    return window.acroform.onMenuAction(handleMenu)
-  }, [handleMenu])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        const tag = (e.target as HTMLElement)?.tagName
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
-        if (selectedIds.length || selectedAnnotationId) {
-          e.preventDefault()
-          deleteSelected()
-        }
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [selectedIds, selectedAnnotationId, deleteSelected])
+  useEffect(() => window.acroform.onMenuAction((a) => void handleMenu(a)), [handleMenu])
 
   useEffect(() => {
     void window.acroform.saveSettings({ lastZoom: zoom })
   }, [zoom])
 
+  async function runSearch() {
+    if (!active) return
+    setSearchHits(await searchPdf(active.data, searchQuery))
+  }
+
+  function placeFavorite(fav: FavoriteField) {
+    setTool('select')
+    setPendingFavorite({
+      ...DEFAULT_FIELD,
+      ...fav,
+      id: fav.id,
+      pageIndex: 0,
+      rect: { x: 0, y: 0, width: 0, height: 0 },
+      value: '',
+      checked: false,
+      required: fav.required ?? false,
+      readOnly: false,
+      tooltip: fav.tooltip ?? '',
+      format: fav.format ?? 'none',
+      tabOrder: 0,
+      buttonLabel: 'OK',
+      calculateFrom: [],
+      calculateOp: null,
+      calculateScript: null,
+    })
+    setSidebarTab('fields')
+  }
+
   return (
     <div className="app">
       <Toolbar
-        fileName={fileName}
-        dirty={dirty}
+        fileName={active?.name ?? null}
+        dirty={!!active?.dirty}
         tool={tool}
         zoom={zoom}
-        canSave={!!pdfData}
-        onOpen={() => void openPdf()}
+        canSave={!!active}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onOpen={() => void openFiles()}
         onSave={() => void save(false)}
-        onSaveAs={() => void save(true)}
-        onPrint={() => void printPdf()}
+        onPrint={() => void handleMenu('print')}
+        onUndo={() => void handleMenu('undo')}
+        onRedo={() => void handleMenu('redo')}
         onTool={setTool}
         onZoom={setZoom}
         onSettings={() => setSettingsOpen(true)}
-        onExportJson={() => void exportFieldsJson()}
-        onExportCsv={() => void exportFieldsCsv()}
+        onToggleNav={() => setNavOpen((v) => !v)}
+      />
+
+      <DocTabs
+        tabs={tabs.map((t) => ({ id: t.id, title: t.name, dirty: t.dirty }))}
+        activeId={activeId}
+        onSelect={(id) => {
+          setActiveId(id)
+          setSelectedIds([])
+          setSelectedAnnotationId(null)
+          setSearchHits([])
+          setCurrentPage(0)
+        }}
+        onClose={(id) => {
+          const doc = tabs.find((t) => t.id === id)
+          if (doc?.dirty && !window.confirm('Ungespeicherte Änderungen verwerfen?')) return
+          setTabs((prev) => prev.filter((t) => t.id !== id))
+          if (activeId === id) {
+            setActiveId((cur) => {
+              const rest = tabs.filter((t) => t.id !== cur)
+              return rest[rest.length - 1]?.id ?? null
+            })
+            setSelectedIds([])
+            setSelectedAnnotationId(null)
+          }
+        }}
+        onNew={() => void openFiles()}
       />
 
       <div className="workspace">
+        <NavPanel
+          open={navOpen}
+          pageCount={active?.pageSizes.length ?? 0}
+          currentPage={currentPage}
+          thumbnails={thumbnails}
+          bookmarks={bookmarks}
+          searchQuery={searchQuery}
+          searchHits={searchHits}
+          onSearchQuery={setSearchQuery}
+          onSearch={() => void runSearch()}
+          onGotoPage={(i) => {
+            setCurrentPage(i)
+            setScrollToPage(i)
+            setTimeout(() => setScrollToPage(null), 400)
+          }}
+        />
+
         <main className="canvas-pane">
-          {!pdfData && (
+          {!active && (
             <div className="empty-state">
               <div className="brand-mark" style={{ width: 48, height: 48, fontSize: 18 }}>
                 AF
               </div>
               <h1>AcroForm PDF</h1>
               <p>
-                PDF öffnen, Felder und Markierungen setzen, Tags für T2med vergeben und direkt
-                testweise befüllen.
+                Formulare, Markierungen, Seitenbearbeitung, Export und T2med-Tags — ohne Cloud und
+                ohne KI.
               </p>
-              <div className="btn-row" style={{ justifyContent: 'center' }}>
-                <button type="button" className="btn primary" onClick={() => void openPdf()}>
-                  PDF öffnen
-                </button>
-              </div>
+              <button type="button" className="btn primary" onClick={() => void openFiles()}>
+                PDF öffnen
+              </button>
               {busy && <p className="muted">Lade…</p>}
               {error && <p className="status-pill warn">{error}</p>}
             </div>
           )}
 
-          {pdfData && (
+          {active && (
             <>
               {error && (
                 <div style={{ marginBottom: 12 }}>
                   <span className="status-pill warn">{error}</span>
                 </div>
               )}
-              {pendingFavorite && (
-                <div style={{ marginBottom: 12 }}>
-                  <span className="status-pill">
-                    Favorit „{pendingFavorite.name}“: auf die Seite klicken zum Platzieren
-                  </span>
-                </div>
-              )}
-              {tool === 'fill' && (
-                <div style={{ marginBottom: 12 }}>
-                  <span className="status-pill">
-                    Befüllen: Klick auf Feld — Text/Liste tippen, Check/Radio umschalten
-                  </span>
-                </div>
-              )}
               <PdfCanvas
-                data={pdfData}
-                pageSizes={pageSizes}
-                fields={fields}
-                annotations={annotations}
+                data={active.data}
+                pageSizes={active.pageSizes}
+                fields={active.fields}
+                annotations={active.annotations}
                 selectedIds={selectedIds}
                 selectedAnnotationId={selectedAnnotationId}
                 tool={tool}
                 zoom={zoom}
+                viewRotation={active.viewRotation}
+                snapToGrid={settings.snapToGrid}
+                gridSize={settings.gridSize}
+                authorName={settings.authorName}
+                scrollToPage={scrollToPage}
                 onSelect={setSelectedIds}
                 onSelectAnnotation={setSelectedAnnotationId}
                 onChangeFields={changeFields}
                 onChangeAnnotations={changeAnnotations}
                 onPlaceFavorite={pendingFavorite}
                 consumePlaceFavorite={() => setPendingFavorite(null)}
+                onPageVisible={setCurrentPage}
               />
             </>
           )}
@@ -412,20 +900,46 @@ export default function App() {
         <Sidebar
           tab={sidebarTab}
           onTab={setSidebarTab}
-          fields={fields}
-          annotations={annotations}
+          fields={active?.fields ?? []}
+          annotations={active?.annotations ?? []}
+          meta={active?.meta ?? DEFAULT_DOC_META}
           selectedIds={selectedIds}
           selectedAnnotationId={selectedAnnotationId}
           onSelect={setSelectedIds}
           onSelectAnnotation={setSelectedAnnotationId}
-          onUpdateField={updateField}
-          onUpdateAnnotation={updateAnnotation}
-          onDeleteSelected={deleteSelected}
+          onUpdateField={(id, patch) =>
+            patchActive((t) => ({
+              ...t,
+              fields: t.fields.map((f) => (f.id === id ? { ...f, ...patch } : f)),
+              dirty: true,
+            }))
+          }
+          onUpdateAnnotation={(id, patch) =>
+            patchActive((t) => ({
+              ...t,
+              annotations: t.annotations.map((a) => (a.id === id ? { ...a, ...patch } : a)),
+              dirty: true,
+            }))
+          }
+          onUpdateMeta={(patch) =>
+            patchActive((t) => ({ ...t, meta: { ...t.meta, ...patch }, dirty: true }))
+          }
+          onDeleteSelected={() => void handleMenu('delete-selected')}
+          onRecalc={() =>
+            patchActive((t) => ({
+              ...t,
+              fields: evaluateCalculations(t.fields),
+              dirty: true,
+            }))
+          }
           favorites={favorites}
-          onFavoritesChange={(f) => void persistFavorites(f)}
+          onFavoritesChange={(f) => {
+            setFavorites(f)
+            void window.acroform.saveFavorites(f)
+          }}
           onPlaceFavorite={placeFavorite}
-          onExportFavorites={() => void exportFavorites()}
-          onImportFavorites={() => void importFavorites()}
+          onExportFavorites={() => void handleMenu('export-favorites')}
+          onImportFavorites={() => void handleMenu('import-favorites')}
         />
       </div>
 
@@ -433,8 +947,17 @@ export default function App() {
         open={settingsOpen}
         settings={settings}
         onClose={() => setSettingsOpen(false)}
-        onSave={saveSettings}
+        onSave={async (partial) => setSettings(await window.acroform.saveSettings(partial))}
       />
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   )
+}
+
+function defaultPasteName(base: string, existing: string[]): string {
+  const set = new Set(existing)
+  if (!set.has(base)) return base
+  let n = 2
+  while (set.has(`${base}_${n}`)) n += 1
+  return `${base}_${n}`
 }

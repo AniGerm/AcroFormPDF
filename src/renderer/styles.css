@@ -1,4 +1,5 @@
-:root {
+:root,
+html[data-theme='light'] {
   --bg: #f5f5f7;
   --bg-elevated: rgba(255, 255, 255, 0.72);
   --surface: #ffffff;
@@ -20,12 +21,31 @@
   --radius-sm: 8px;
   --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
   --sidebar-width: 320px;
-  --toolbar-height: 56px;
+  --nav-width: 220px;
+  --toolbar-height: 52px;
   --field-text: rgba(0, 113, 227, 0.22);
   --field-dropdown: rgba(52, 199, 89, 0.22);
   --field-checkbox: rgba(255, 149, 0, 0.28);
   --field-radio: rgba(175, 82, 222, 0.22);
   --field-signature: rgba(90, 200, 250, 0.28);
+}
+
+html[data-theme='dark'] {
+  --bg: #1c1c1e;
+  --bg-elevated: rgba(44, 44, 46, 0.88);
+  --surface: #2c2c2e;
+  --surface-2: #3a3a3c;
+  --text: #f5f5f7;
+  --text-muted: #a1a1a6;
+  --text-faint: #8e8e93;
+  --accent: #0a84ff;
+  --accent-hover: #409cff;
+  --accent-soft: rgba(10, 132, 255, 0.2);
+  --danger: #ff453a;
+  --danger-soft: rgba(255, 69, 58, 0.18);
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 
 *,
@@ -69,8 +89,124 @@ button {
 .app {
   height: 100%;
   display: grid;
-  grid-template-rows: var(--toolbar-height) 1fr;
+  grid-template-rows: var(--toolbar-height) auto 1fr;
   animation: fade-in 280ms ease-out;
+}
+
+.doc-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 10px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.doc-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px 8px 0 0;
+  color: var(--text-muted);
+  max-width: 200px;
+}
+
+.doc-tab.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.doc-tab.add {
+  min-width: 32px;
+  justify-content: center;
+  font-size: 16px;
+}
+
+.doc-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-tab-close {
+  opacity: 0.5;
+  font-size: 14px;
+}
+
+.doc-tab-close:hover {
+  opacity: 1;
+  color: var(--danger);
+}
+
+.nav-panel {
+  width: var(--nav-width);
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  overflow: auto;
+  padding: 12px;
+}
+
+.thumbs {
+  display: grid;
+  gap: 8px;
+}
+
+.thumb {
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 8px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.thumb.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.thumb img {
+  width: 100%;
+  border-radius: 4px;
+  box-shadow: var(--shadow-soft);
+  background: #fff;
+}
+
+.thumb-placeholder {
+  aspect-ratio: 1 / 1.35;
+  display: grid;
+  place-items: center;
+  background: var(--surface-2);
+  border-radius: 4px;
+}
+
+.modal.wide {
+  width: min(520px, calc(100vw - 32px));
+}
+
+.shortcut-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.shortcut-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+}
+
+.shortcut-row kbd {
+  font-family: var(--font);
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
 }
 
 @keyframes fade-in {
@@ -205,7 +341,7 @@ button {
 /* ——— Workspace ——— */
 .workspace {
   display: grid;
-  grid-template-columns: 1fr var(--sidebar-width);
+  grid-template-columns: auto 1fr var(--sidebar-width);
   min-height: 0;
 }
 

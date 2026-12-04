@@ -1,25 +1,30 @@
 import type {
   Annotation,
   CalculateOp,
+  DocumentMeta,
   FavoriteField,
+  FieldFormat,
   FormField,
 } from '../../shared/types'
 import { createFieldId } from '../../shared/types'
 
-type Tab = 'fields' | 'favorites' | 'marks'
+type Tab = 'fields' | 'marks' | 'favorites' | 'doc'
 
 interface Props {
   tab: Tab
   onTab: (tab: Tab) => void
   fields: FormField[]
   annotations: Annotation[]
+  meta: DocumentMeta
   selectedIds: string[]
   selectedAnnotationId: string | null
   onSelect: (ids: string[]) => void
   onSelectAnnotation: (id: string | null) => void
   onUpdateField: (id: string, patch: Partial<FormField>) => void
   onUpdateAnnotation: (id: string, patch: Partial<Annotation>) => void
+  onUpdateMeta: (patch: Partial<DocumentMeta>) => void
   onDeleteSelected: () => void
+  onRecalc: () => void
   favorites: FavoriteField[]
   onFavoritesChange: (favs: FavoriteField[]) => void
   onPlaceFavorite: (fav: FavoriteField) => void
@@ -35,40 +40,45 @@ const FONTS = [
   'Courier',
   'Courier-Bold',
 ]
-
 const OPS: CalculateOp[] = ['SUM', 'AVG', 'PRD', 'MIN', 'MAX', 'SUB']
-
 const TYPE_LABEL: Record<string, string> = {
   text: 'Textfeld',
   dropdown: 'Dropdown',
+  listbox: 'Listbox',
   checkbox: 'Checkbox',
   radio: 'Radio',
   signature: 'Signatur',
+  button: 'Button',
 }
 
-export default function Sidebar({
-  tab,
-  onTab,
-  fields,
-  annotations,
-  selectedIds,
-  selectedAnnotationId,
-  onSelect,
-  onSelectAnnotation,
-  onUpdateField,
-  onUpdateAnnotation,
-  onDeleteSelected,
-  favorites,
-  onFavoritesChange,
-  onPlaceFavorite,
-  onExportFavorites,
-  onImportFavorites,
-}: Props) {
+export default function Sidebar(props: Props) {
+  const {
+    tab,
+    onTab,
+    fields,
+    annotations,
+    meta,
+    selectedIds,
+    selectedAnnotationId,
+    onSelect,
+    onSelectAnnotation,
+    onUpdateField,
+    onUpdateAnnotation,
+    onUpdateMeta,
+    onDeleteSelected,
+    onRecalc,
+    favorites,
+    onFavoritesChange,
+    onPlaceFavorite,
+    onExportFavorites,
+    onImportFavorites,
+  } = props
+
   const selected = fields.find((f) => f.id === selectedIds[0]) ?? null
   const selectedAnn = annotations.find((a) => a.id === selectedAnnotationId) ?? null
   const textFields = fields.filter((f) => f.type === 'text')
 
-  function addCurrentToFavorites() {
+  function addFavorite() {
     if (!selected) return
     const fav: FavoriteField = {
       id: createFieldId(),
@@ -81,65 +91,71 @@ export default function Sidebar({
       options: [...selected.options],
       radioGroup: selected.radioGroup,
       exportValue: selected.exportValue,
+      required: selected.required,
+      tooltip: selected.tooltip,
+      format: selected.format,
     }
     onFavoritesChange([fav, ...favorites.filter((f) => f.name !== fav.name)])
-  }
-
-  function removeFavorite(id: string) {
-    onFavoritesChange(favorites.filter((f) => f.id !== id))
   }
 
   return (
     <aside className="sidebar">
       <div className="sidebar-tabs">
-        <button
-          type="button"
-          className={`sidebar-tab${tab === 'fields' ? ' active' : ''}`}
-          onClick={() => onTab('fields')}
-        >
-          Felder
-        </button>
-        <button
-          type="button"
-          className={`sidebar-tab${tab === 'marks' ? ' active' : ''}`}
-          onClick={() => onTab('marks')}
-        >
-          Marken
-        </button>
-        <button
-          type="button"
-          className={`sidebar-tab${tab === 'favorites' ? ' active' : ''}`}
-          onClick={() => onTab('favorites')}
-        >
-          Favoriten
-        </button>
+        {(
+          [
+            ['fields', 'Felder'],
+            ['marks', 'Marken'],
+            ['doc', 'Dokument'],
+            ['favorites', 'Favoriten'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className={`sidebar-tab${tab === id ? ' active' : ''}`}
+            onClick={() => onTab(id)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       <div className="sidebar-body">
         {tab === 'fields' && (
           <>
+            <div className="btn-row" style={{ marginBottom: 10 }}>
+              <button type="button" className="btn" onClick={onRecalc}>
+                Berechnungen
+              </button>
+            </div>
             <h3 className="panel-title">Auf dem Formular</h3>
             {fields.length === 0 ? (
-              <p className="muted">Noch keine Felder. Werkzeug wählen und auf dem PDF aufziehen.</p>
+              <p className="muted">Noch keine Felder.</p>
             ) : (
               <div className="field-list">
-                {fields.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    className={`field-list-item${selectedIds.includes(f.id) ? ' selected' : ''}`}
-                    data-type={f.type}
-                    onClick={() => onSelect([f.id])}
-                  >
-                    <span className="dot" />
-                    <span className="meta">
-                      <div className="name">{f.name}</div>
-                      <div className="sub">
-                        {TYPE_LABEL[f.type]} · Seite {f.pageIndex + 1}
-                      </div>
-                    </span>
-                  </button>
-                ))}
+                {[...fields]
+                  .sort((a, b) => a.tabOrder - b.tabOrder)
+                  .map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      className={`field-list-item${selectedIds.includes(f.id) ? ' selected' : ''}`}
+                      data-type={f.type}
+                      onClick={() => onSelect([f.id])}
+                    >
+                      <span className="dot" />
+                      <span className="meta">
+                        <div className="name">
+                          {f.tabOrder}. {f.name}
+                          {f.required ? ' *' : ''}
+                        </div>
+                        <div className="sub">
+                          {TYPE_LABEL[f.type] || f.type} · S{f.pageIndex + 1}
+                          {f.value ? ` · ${f.value}` : ''}
+                        </div>
+                      </span>
+                    </button>
+                  ))}
               </div>
             )}
 
@@ -148,84 +164,104 @@ export default function Sidebar({
                 <h3 className="panel-title">Eigenschaften</h3>
                 <div className="form-grid">
                   <div className="form-row">
-                    <label htmlFor="field-name">Tag / Feldname (T2med)</label>
+                    <label>Tag / Feldname</label>
                     <input
-                      id="field-name"
                       value={selected.name}
                       onChange={(e) => onUpdateField(selected.id, { name: e.target.value })}
                     />
                   </div>
-
-                  <div className="form-row">
-                    <label htmlFor="field-type">Typ</label>
-                    <select
-                      id="field-type"
-                      value={selected.type}
-                      onChange={(e) =>
-                        onUpdateField(selected.id, {
-                          type: e.target.value as FormField['type'],
-                        })
-                      }
-                    >
-                      <option value="text">Textfeld</option>
-                      <option value="dropdown">Dropdown</option>
-                      <option value="checkbox">Checkbox</option>
-                      <option value="radio">Radio</option>
-                      <option value="signature">Signatur</option>
-                    </select>
-                  </div>
-
-                  {(selected.type === 'text' || selected.type === 'dropdown') && (
-                    <div className="form-row">
-                      <label htmlFor="field-value">Inhalt / Testwert</label>
-                      {selected.type === 'dropdown' ? (
-                        <select
-                          id="field-value"
-                          value={selected.value}
-                          onChange={(e) =>
-                            onUpdateField(selected.id, { value: e.target.value })
-                          }
-                        >
-                          <option value="">—</option>
-                          {selected.options.map((o) => (
-                            <option key={o} value={o}>
-                              {o}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <textarea
-                          id="field-value"
-                          value={selected.value}
-                          onChange={(e) =>
-                            onUpdateField(selected.id, { value: e.target.value })
-                          }
-                          placeholder="Text eingeben…"
-                        />
-                      )}
-                    </div>
-                  )}
-
-                  {selected.type === 'checkbox' && (
-                    <label className="check-row">
-                      <input
-                        type="checkbox"
-                        checked={selected.checked}
+                  <div className="form-row inline">
+                    <div>
+                      <label>Typ</label>
+                      <select
+                        value={selected.type}
                         onChange={(e) =>
-                          onUpdateField(selected.id, { checked: e.target.checked })
+                          onUpdateField(selected.id, {
+                            type: e.target.value as FormField['type'],
+                          })
+                        }
+                      >
+                        {Object.entries(TYPE_LABEL).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label>Tab-Reihenfolge</label>
+                      <input
+                        type="number"
+                        value={selected.tabOrder}
+                        onChange={(e) =>
+                          onUpdateField(selected.id, {
+                            tabOrder: Number(e.target.value) || 0,
+                          })
                         }
                       />
-                      Aktiviert
-                    </label>
-                  )}
+                    </div>
+                  </div>
+                  <div className="form-row">
+                    <label>Tooltip</label>
+                    <input
+                      value={selected.tooltip}
+                      onChange={(e) => onUpdateField(selected.id, { tooltip: e.target.value })}
+                    />
+                  </div>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={selected.required}
+                      onChange={(e) =>
+                        onUpdateField(selected.id, { required: e.target.checked })
+                      }
+                    />
+                    Pflichtfeld
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={selected.readOnly}
+                      onChange={(e) =>
+                        onUpdateField(selected.id, { readOnly: e.target.checked })
+                      }
+                    />
+                    Schreibgeschützt
+                  </label>
 
-                  {(selected.type === 'text' || selected.type === 'dropdown') && (
+                  {(selected.type === 'text' ||
+                    selected.type === 'dropdown' ||
+                    selected.type === 'listbox') && (
                     <>
+                      <div className="form-row">
+                        <label>Inhalt / Testwert</label>
+                        {selected.type === 'text' ? (
+                          <textarea
+                            value={selected.value}
+                            onChange={(e) =>
+                              onUpdateField(selected.id, { value: e.target.value })
+                            }
+                          />
+                        ) : (
+                          <select
+                            value={selected.value}
+                            onChange={(e) =>
+                              onUpdateField(selected.id, { value: e.target.value })
+                            }
+                          >
+                            <option value="">—</option>
+                            {selected.options.map((o) => (
+                              <option key={o} value={o}>
+                                {o}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
                       <div className="form-row inline">
                         <div>
-                          <label htmlFor="font-family">Schrift</label>
+                          <label>Schrift</label>
                           <select
-                            id="font-family"
                             value={selected.fontFamily}
                             onChange={(e) =>
                               onUpdateField(selected.id, { fontFamily: e.target.value })
@@ -239,12 +275,9 @@ export default function Sidebar({
                           </select>
                         </div>
                         <div>
-                          <label htmlFor="font-size">Größe</label>
+                          <label>Größe</label>
                           <input
-                            id="font-size"
                             type="number"
-                            min={6}
-                            max={72}
                             value={selected.fontSize}
                             onChange={(e) =>
                               onUpdateField(selected.id, {
@@ -254,23 +287,22 @@ export default function Sidebar({
                           />
                         </div>
                       </div>
-
                       {selected.type === 'text' && (
                         <>
                           <div className="form-row">
-                            <label htmlFor="align">Ausrichtung</label>
+                            <label>Format</label>
                             <select
-                              id="align"
-                              value={selected.align}
+                              value={selected.format}
                               onChange={(e) =>
                                 onUpdateField(selected.id, {
-                                  align: e.target.value as FormField['align'],
+                                  format: e.target.value as FieldFormat,
                                 })
                               }
                             >
-                              <option value="left">Links</option>
-                              <option value="center">Mitte</option>
-                              <option value="right">Rechts</option>
+                              <option value="none">Kein</option>
+                              <option value="number">Zahl</option>
+                              <option value="date">Datum</option>
+                              <option value="percent">Prozent</option>
                             </select>
                           </div>
                           <label className="check-row">
@@ -288,11 +320,10 @@ export default function Sidebar({
                     </>
                   )}
 
-                  {selected.type === 'dropdown' && (
+                  {(selected.type === 'dropdown' || selected.type === 'listbox') && (
                     <div className="form-row">
-                      <label htmlFor="options">Optionen (eine pro Zeile)</label>
+                      <label>Optionen</label>
                       <textarea
-                        id="options"
                         value={selected.options.join('\n')}
                         onChange={(e) =>
                           onUpdateField(selected.id, {
@@ -306,12 +337,24 @@ export default function Sidebar({
                     </div>
                   )}
 
+                  {selected.type === 'checkbox' && (
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={selected.checked}
+                        onChange={(e) =>
+                          onUpdateField(selected.id, { checked: e.target.checked })
+                        }
+                      />
+                      Aktiviert
+                    </label>
+                  )}
+
                   {selected.type === 'radio' && (
                     <>
                       <div className="form-row">
-                        <label htmlFor="radio-group">Gruppe</label>
+                        <label>Gruppe</label>
                         <input
-                          id="radio-group"
                           value={selected.radioGroup}
                           onChange={(e) =>
                             onUpdateField(selected.id, { radioGroup: e.target.value })
@@ -319,9 +362,8 @@ export default function Sidebar({
                         />
                       </div>
                       <div className="form-row">
-                        <label htmlFor="export-value">Exportwert</label>
+                        <label>Exportwert</label>
                         <input
-                          id="export-value"
                           value={selected.exportValue}
                           onChange={(e) =>
                             onUpdateField(selected.id, { exportValue: e.target.value })
@@ -331,13 +373,35 @@ export default function Sidebar({
                     </>
                   )}
 
+                  {selected.type === 'button' && (
+                    <div className="form-row">
+                      <label>Beschriftung</label>
+                      <input
+                        value={selected.buttonLabel}
+                        onChange={(e) =>
+                          onUpdateField(selected.id, { buttonLabel: e.target.value })
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {selected.type === 'signature' && (
+                    <div className="form-row">
+                      <label>Signaturtext (Darstellung)</label>
+                      <input
+                        value={selected.value}
+                        onChange={(e) => onUpdateField(selected.id, { value: e.target.value })}
+                        placeholder="Name / Zeichen"
+                      />
+                    </div>
+                  )}
+
                   {selected.type === 'text' && (
                     <>
                       <h3 className="panel-title">Berechnung</h3>
                       <div className="form-row">
-                        <label htmlFor="calc-op">Operation</label>
+                        <label>Operation</label>
                         <select
-                          id="calc-op"
                           value={selected.calculateOp ?? ''}
                           onChange={(e) =>
                             onUpdateField(selected.id, {
@@ -353,46 +417,31 @@ export default function Sidebar({
                           ))}
                         </select>
                       </div>
-                      {selected.calculateOp && (
-                        <div className="form-row">
-                          <label>Quellfelder</label>
-                          <div>
-                            {textFields
-                              .filter((f) => f.id !== selected.id)
-                              .map((f) => (
-                                <label key={f.id} className="check-row">
-                                  <input
-                                    type="checkbox"
-                                    checked={selected.calculateFrom.includes(f.name)}
-                                    onChange={(e) => {
-                                      const set = new Set(selected.calculateFrom)
-                                      if (e.target.checked) set.add(f.name)
-                                      else set.delete(f.name)
-                                      onUpdateField(selected.id, {
-                                        calculateFrom: [...set],
-                                      })
-                                    }}
-                                  />
-                                  {f.name}
-                                </label>
-                              ))}
-                            {textFields.length <= 1 && (
-                              <p className="muted">Weitere Textfelder anlegen, um zu berechnen.</p>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                      {selected.calculateScript && (
-                        <p className="hint">
-                          Vorhandenes Script erhalten:{' '}
-                          <code>{selected.calculateScript.slice(0, 80)}…</code>
-                        </p>
-                      )}
+                      {selected.calculateOp &&
+                        textFields
+                          .filter((f) => f.id !== selected.id)
+                          .map((f) => (
+                            <label key={f.id} className="check-row">
+                              <input
+                                type="checkbox"
+                                checked={selected.calculateFrom.includes(f.name)}
+                                onChange={(e) => {
+                                  const set = new Set(selected.calculateFrom)
+                                  if (e.target.checked) set.add(f.name)
+                                  else set.delete(f.name)
+                                  onUpdateField(selected.id, {
+                                    calculateFrom: [...set],
+                                  })
+                                }}
+                              />
+                              {f.name}
+                            </label>
+                          ))}
                     </>
                   )}
 
                   <div className="btn-row">
-                    <button type="button" className="btn primary" onClick={addCurrentToFavorites}>
+                    <button type="button" className="btn primary" onClick={addFavorite}>
                       Als Favorit
                     </button>
                     <button type="button" className="btn danger" onClick={onDeleteSelected}>
@@ -407,11 +456,9 @@ export default function Sidebar({
 
         {tab === 'marks' && (
           <>
-            <h3 className="panel-title">Markierungen</h3>
+            <h3 className="panel-title">Annotationen</h3>
             {annotations.length === 0 ? (
-              <p className="muted">
-                Mit „Markieren“ oder „Notiz“ auf dem PDF aufziehen.
-              </p>
+              <p className="muted">Noch keine Markierungen.</p>
             ) : (
               <div className="field-list">
                 {annotations.map((a) => (
@@ -424,14 +471,12 @@ export default function Sidebar({
                       onSelectAnnotation(a.id)
                     }}
                   >
-                    <span className="dot" style={{ background: a.color || '#ffe066' }} />
+                    <span className="dot" style={{ background: a.color }} />
                     <span className="meta">
-                      <div className="name">
-                        {a.type === 'note' ? a.text || 'Notiz' : 'Markierung'}
-                      </div>
+                      <div className="name">{a.text || a.type}</div>
                       <div className="sub">
-                        {a.type === 'highlight' ? 'Highlighter' : 'Notiz'} · Seite{' '}
-                        {a.pageIndex + 1}
+                        {a.type} · S{a.pageIndex + 1}
+                        {a.author ? ` · ${a.author}` : ''}
                       </div>
                     </span>
                   </button>
@@ -441,9 +486,8 @@ export default function Sidebar({
             {selectedAnn && (
               <div className="form-grid">
                 <div className="form-row">
-                  <label htmlFor="ann-color">Farbe</label>
+                  <label>Farbe</label>
                   <input
-                    id="ann-color"
                     type="color"
                     value={selectedAnn.color || '#ffe066'}
                     onChange={(e) =>
@@ -451,18 +495,15 @@ export default function Sidebar({
                     }
                   />
                 </div>
-                {selectedAnn.type === 'note' && (
-                  <div className="form-row">
-                    <label htmlFor="ann-text">Notiztext</label>
-                    <textarea
-                      id="ann-text"
-                      value={selectedAnn.text}
-                      onChange={(e) =>
-                        onUpdateAnnotation(selectedAnn.id, { text: e.target.value })
-                      }
-                    />
-                  </div>
-                )}
+                <div className="form-row">
+                  <label>Text</label>
+                  <textarea
+                    value={selectedAnn.text}
+                    onChange={(e) =>
+                      onUpdateAnnotation(selectedAnn.id, { text: e.target.value })
+                    }
+                  />
+                </div>
                 <div className="btn-row">
                   <button type="button" className="btn danger" onClick={onDeleteSelected}>
                     Löschen
@@ -473,12 +514,51 @@ export default function Sidebar({
           </>
         )}
 
+        {tab === 'doc' && (
+          <>
+            <h3 className="panel-title">Kopf / Fuß / Wasserzeichen</h3>
+            <div className="form-grid">
+              <div className="form-row">
+                <label>Kopfzeile</label>
+                <input
+                  value={meta.headerText}
+                  onChange={(e) => onUpdateMeta({ headerText: e.target.value })}
+                />
+              </div>
+              <div className="form-row">
+                <label>Fußzeile</label>
+                <input
+                  value={meta.footerText}
+                  onChange={(e) => onUpdateMeta({ footerText: e.target.value })}
+                />
+              </div>
+              <div className="form-row">
+                <label>Wasserzeichen</label>
+                <input
+                  value={meta.watermarkText}
+                  onChange={(e) => onUpdateMeta({ watermarkText: e.target.value })}
+                />
+              </div>
+              <div className="form-row">
+                <label>Wasserzeichen-Deckkraft</label>
+                <input
+                  type="number"
+                  min={0.05}
+                  max={0.5}
+                  step={0.01}
+                  value={meta.watermarkOpacity}
+                  onChange={(e) =>
+                    onUpdateMeta({ watermarkOpacity: Number(e.target.value) || 0.18 })
+                  }
+                />
+              </div>
+            </div>
+          </>
+        )}
+
         {tab === 'favorites' && (
           <>
             <h3 className="panel-title">Tag-Bibliothek</h3>
-            <p className="muted" style={{ marginBottom: 12 }}>
-              Favoriten speichern Tags für mehrere Formulare. Klick platziert das Feld (Auswahl-Werkzeug).
-            </p>
             <div className="btn-row" style={{ marginBottom: 12 }}>
               <button type="button" className="btn" onClick={onImportFavorites}>
                 Import
@@ -487,35 +567,27 @@ export default function Sidebar({
                 Export
               </button>
             </div>
-            {favorites.length === 0 ? (
-              <p className="muted">Noch keine Favoriten. Feld auswählen → „Als Favorit“.</p>
-            ) : (
-              favorites.map((fav) => (
-                <div key={fav.id} className="fav-item" data-type={fav.type}>
-                  <span className="dot" />
-                  <div className="grow">
-                    <div className="name">{fav.name}</div>
-                    <div className="sub">{TYPE_LABEL[fav.type]}</div>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn ghost"
-                    onClick={() => onPlaceFavorite(fav)}
-                    title="Auf Formular platzieren"
-                  >
-                    Platzieren
-                  </button>
-                  <button
-                    type="button"
-                    className="btn danger"
-                    onClick={() => removeFavorite(fav.id)}
-                    title="Entfernen"
-                  >
-                    ×
-                  </button>
+            {favorites.map((fav) => (
+              <div key={fav.id} className="fav-item" data-type={fav.type}>
+                <span className="dot" />
+                <div className="grow">
+                  <div className="name">{fav.name}</div>
+                  <div className="sub">{TYPE_LABEL[fav.type] || fav.type}</div>
                 </div>
-              ))
-            )}
+                <button type="button" className="btn ghost" onClick={() => onPlaceFavorite(fav)}>
+                  Platzieren
+                </button>
+                <button
+                  type="button"
+                  className="btn danger"
+                  onClick={() =>
+                    onFavoritesChange(favorites.filter((f) => f.id !== fav.id))
+                  }
+                >
+                  ×
+                </button>
+              </div>
+            ))}
           </>
         )}
       </div>
