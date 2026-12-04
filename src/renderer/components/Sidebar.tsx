@@ -369,19 +369,74 @@ export default function Sidebar(props: Props) {
                     <div className="form-row">
                       <FieldHelpLabel
                         label="Optionen"
-                        help="Eine Option pro Zeile. Das sind die auswählbaren Einträge der Liste."
+                        help="Auswahlliste bearbeiten: Zeile hinzufügen oder entfernen. Jede Zeile ist ein Menüeintrag."
                       />
-                      <textarea
-                        value={selected.options.join('\n')}
-                        onChange={(e) =>
-                          onUpdateField(selected.id, {
-                            options: e.target.value
-                              .split('\n')
-                              .map((s) => s.trim())
-                              .filter(Boolean),
-                          })
-                        }
-                      />
+                      <div className="options-table" role="table" aria-label="Auswahloptionen">
+                        <div className="options-table-head" role="row">
+                          <span role="columnheader">Eintrag</span>
+                          <span role="columnheader" className="options-table-actions">
+                            Aktion
+                          </span>
+                        </div>
+                        {(selected.options.length ? selected.options : ['']).map((opt, index) => (
+                          <div className="options-table-row" role="row" key={`opt-${index}`}>
+                            <input
+                              role="cell"
+                              type="text"
+                              value={opt}
+                              placeholder={`Option ${index + 1}`}
+                              onChange={(e) => {
+                                const next = [...selected.options]
+                                if (!next.length) next.push('')
+                                next[index] = e.target.value
+                                const patch: Partial<FormField> = { options: next }
+                                if (selected.value && !next.includes(selected.value)) {
+                                  patch.value = ''
+                                }
+                                onUpdateField(selected.id, patch)
+                              }}
+                              onBlur={(e) => {
+                                const cleaned = selected.options
+                                  .map((s, i) => (i === index ? e.target.value.trim() : s))
+                                  .filter((s) => s.length > 0)
+                                const patch: Partial<FormField> = { options: cleaned }
+                                if (selected.value && !cleaned.includes(selected.value)) {
+                                  patch.value = ''
+                                }
+                                onUpdateField(selected.id, patch)
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="options-row-btn"
+                              title="Zeile entfernen"
+                              aria-label={`Option ${index + 1} entfernen`}
+                              disabled={selected.options.length <= 1 && !opt}
+                              onClick={() => {
+                                const next = selected.options.filter((_, i) => i !== index)
+                                const patch: Partial<FormField> = { options: next }
+                                if (selected.value && !next.includes(selected.value)) {
+                                  patch.value = ''
+                                }
+                                onUpdateField(selected.id, patch)
+                              }}
+                            >
+                              −
+                            </button>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          className="options-add-btn"
+                          onClick={() =>
+                            onUpdateField(selected.id, {
+                              options: [...selected.options, ''],
+                            })
+                          }
+                        >
+                          + Zeile hinzufügen
+                        </button>
+                      </div>
                     </div>
                   )}
 
