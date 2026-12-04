@@ -1,0 +1,132 @@
+{
+  "name": "acroform-pdf",
+  "version": "0.1.0",
+  "description": "Visueller AcroForm-PDF-Editor zum Platzieren und Taggen von Formularfeldern",
+  "main": "dist-electron/main.js",
+  "homepage": "https://github.com/AniGerm/AcroFormPDF",
+  "author": {
+    "name": "AcroForm PDF",
+    "email": "acroform-pdf@users.noreply.github.com"
+  },
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.json --noEmit && vite build",
+    "pack": "npm run build && electron-builder --dir",
+    "dist": "npm run build && electron-builder",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:linux": "npm run build && electron-builder --linux",
+    "install:app": "bash scripts/install.sh"
+  },
+  "dependencies": {
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^4.10.38",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^34.3.0",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vite-plugin-electron": "^0.29.0",
+    "vite-plugin-electron-renderer": "^0.14.6"
+  },
+  "build": {
+    "appId": "com.acroformpdf.app",
+    "productName": "AcroForm PDF",
+    "copyright": "Copyright © AcroForm PDF",
+    "directories": {
+      "output": "release",
+      "buildResources": "resources"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "resources",
+        "to": "resources",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "AniGerm",
+        "repo": "AcroFormPDF"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "resources/icon.png",
+      "artifactName": "AcroForm-PDF-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AcroForm PDF",
+      "runAfterFinish": true,
+      "uninstallDisplayName": "AcroForm PDF",
+      "deleteAppDataOnUninstall": false
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Office",
+      "icon": "resources/icon.png",
+      "executableName": "acroform-pdf",
+      "synopsis": "Visueller AcroForm-PDF-Editor",
+      "description": "PDFs öffnen und AcroForm-Felder platzieren, taggen und speichern – z. B. für T2med.",
+      "desktop": {
+        "Name": "AcroForm PDF",
+        "GenericName": "AcroForm PDF Editor",
+        "Comment": "Visueller Editor für PDF-Formularfelder",
+        "Categories": "Office;Utility;",
+        "Keywords": "pdf;acroform;formular;t2med;",
+        "StartupWMClass": "acroform-pdf",
+        "Terminal": "false",
+        "Type": "Application"
+      },
+      "artifactName": "AcroForm-PDF-${version}.${ext}"
+    },
+    "deb": {
+      "packageCategory": "office",
+      "priority": "optional",
+      "maintainer": "AcroForm PDF <acroform-pdf@users.noreply.github.com>",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libsecret-1-0",
+        "libasound2 | libasound2t64",
+        "libgbm1",
+        "libdrm2"
+      ],
+      "afterInstall": "build/linux/after-install.sh"
+    },
+    "appImage": {
+      "artifactName": "AcroForm-PDF-${version}.AppImage"
+    }
+  }
+}

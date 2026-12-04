@@ -1,0 +1,206 @@
+import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron'
+import path from 'node:path'
+import fs from 'node:fs'
+import {
+  loadSettings,
+  saveSettings,
+  loadFavorites,
+  saveFavorites,
+} from './store'
+import {
+  checkForUpdates,
+  downloadUpdate,
+  getUpdateStatus,
+  installUpdate,
+  setGithubRepo,
+} from './updates'
+import type { AppSettings, FavoriteField } from '../shared/types'
+
+if (process.platform === 'linux') {
+  app.commandLine.appendSwitch('no-sandbox')
+  app.commandLine.appendSwitch('disable-gpu-sandbox')
+}
+
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.acroformpdf.app')
+}
+
+let mainWindow: BrowserWindow | null = null
+const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL
+
+function preloadPath(): string {
+  const candidates = [
+    path.join(__dirname, 'preload.js'),
+    path.join(__dirname, 'preload.mjs'),
+  ]
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c
+  }
+  return candidates[0]
+}
+
+function createWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 840,
+    minWidth: 960,
+    minHeight: 640,
+    title: 'AcroForm PDF',
+    backgroundColor: '#f5f5f7',
+    show: false,
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    webPreferences: {
+      preload: preloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      webSecurity: true,
+    },
+  })
+
+  const reveal = () => {
+    if (!win.isDestroyed() && !win.isVisible()) win.show()
+  }
+  win.once('ready-to-show', reveal)
+  const showFallback = setTimeout(reveal, 2500)
+
+  win.webContents.on('did-finish-load', () => {
+    clearTimeout(showFallback)
+    reveal()
+  })
+
+  win.webContents.on('did-fail-load', (_e, code, desc, url) => {
+    clearTimeout(showFallback)
+    console.error('Window load failed:', code, desc, url)
+    reveal()
+    void dialog.showErrorBox(
+      'AcroForm PDF',
+      `Die Oberfläche konnte nicht geladen werden.\n\n${desc} (${code})`,
+    )
+  })
+
+  if (VITE_DEV_SERVER_URL) {
+    void win.loadURL(VITE_DEV_SERVER_URL)
+  } else {
+    void win.loadFile(path.join(__dirname, '../dist/index.html'))
+  }
+
+  return win
+}
+
+function registerIpc(): void {
+  ipcMain.handle('get-settings', () => loadSettings())
+  ipcMain.handle('save-settings', (_e, partial: Partial<AppSettings>) => {
+    const next = { ...loadSettings(), ...partial }
+    if (partial.githubRepo) {
+      try {
+        setGithubRepo(partial.githubRepo)
+      } catch {
+        /* keep previous */
+      }
+    }
+    return saveSettings(next)
+  })
+
+  ipcMain.handle('get-favorites', () => loadFavorites())
+  ipcMain.handle('save-favorites', (_e, favorites: FavoriteField[]) =>
+    saveFavorites(favorites),
+  )
+
+  ipcMain.handle('open-pdf-dialog', async () => {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: 'PDF öffnen',
+      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+      properties: ['openFile'],
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    const filePath = result.filePaths[0]
+    const data = fs.readFileSync(filePath)
+    return {
+      path: filePath,
+      data: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+    }
+  })
+
+  ipcMain.handle('read-pdf', async (_e, filePath: string) => {
+    const data = fs.readFileSync(filePath)
+    return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
+  })
+
+  ipcMain.handle(
+    'save-pdf-dialog',
+    async (_e, suggestedName: string, data: ArrayBuffer) => {
+      const result = await dialog.showSaveDialog(mainWindow!, {
+        title: 'PDF speichern',
+        defaultPath: suggestedName || 'formular.pdf',
+        filters: [{ name: 'PDF', extensions: ['pdf'] }],
+      })
+      if (result.canceled || !result.filePath) return null
+      fs.writeFileSync(result.filePath, Buffer.from(data))
+      return result.filePath
+    },
+  )
+
+  ipcMain.handle('save-pdf', async (_e, filePath: string, data: ArrayBuffer) => {
+    fs.writeFileSync(filePath, Buffer.from(data))
+    return filePath
+  })
+
+  ipcMain.handle('export-favorites-dialog', async (_e, favorites: FavoriteField[]) => {
+    const result = await dialog.showSaveDialog(mainWindow!, {
+      title: 'Favoriten exportieren',
+      defaultPath: 'acroform-favoriten.json',
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    })
+    if (result.canceled || !result.filePath) return null
+    fs.writeFileSync(result.filePath, JSON.stringify(favorites, null, 2), 'utf8')
+    return result.filePath
+  })
+
+  ipcMain.handle('import-favorites-dialog', async () => {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Favoriten importieren',
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+      properties: ['openFile'],
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    const raw = JSON.parse(fs.readFileSync(result.filePaths[0], 'utf8')) as unknown
+    if (!Array.isArray(raw)) throw new Error('Ungültige Favoriten-Datei')
+    return raw as FavoriteField[]
+  })
+
+  ipcMain.handle('get-platform', () => process.platform)
+  ipcMain.handle('get-version', () => app.getVersion())
+  ipcMain.handle('reveal-in-folder', (_e, filePath: string) => {
+    shell.showItemInFolder(filePath)
+  })
+  ipcMain.handle('open-external', (_e, url: string) => shell.openExternal(url))
+
+  ipcMain.handle('update-status', () => getUpdateStatus())
+  ipcMain.handle('check-update', () => checkForUpdates())
+  ipcMain.handle('download-update', () => downloadUpdate())
+  ipcMain.handle('install-update', () => installUpdate())
+}
+
+app.whenReady().then(() => {
+  const settings = loadSettings()
+  try {
+    setGithubRepo(settings.githubRepo)
+  } catch {
+    /* default */
+  }
+  registerIpc()
+  mainWindow = createWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      mainWindow = createWindow()
+    } else {
+      mainWindow?.show()
+    }
+  })
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})
