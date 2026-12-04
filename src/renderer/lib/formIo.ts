@@ -144,6 +144,31 @@ function baseField(
   return { ...DEFAULT_FIELD, ...partial }
 }
 
+/** Remove opaque fill/border so underlying PDF text stays visible. */
+function makeWidgetTransparent(acro: {
+  getWidgets: () => { dict: PDFDict }[]
+}): void {
+  for (const widget of acro.getWidgets()) {
+    try {
+      const bs = widget.dict.lookup(PDFName.of('BS'))
+      if (bs instanceof PDFDict) {
+        bs.set(PDFName.of('W'), bs.context.obj(0))
+      }
+    } catch {
+      /* ignore */
+    }
+    try {
+      const mk = widget.dict.lookup(PDFName.of('MK'))
+      if (mk instanceof PDFDict) {
+        mk.delete(PDFName.of('BG'))
+        mk.delete(PDFName.of('BC'))
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 function readFieldMeta(field: {
   isRequired?: () => boolean
   isReadOnly?: () => boolean
@@ -585,11 +610,10 @@ export async function writeDocument(
         width,
         height,
         textColor: rgb(0.1, 0.1, 0.12),
-        backgroundColor: rgb(1, 1, 1),
-        borderColor: rgb(0.55, 0.58, 0.62),
-        borderWidth: 1,
+        borderWidth: 0,
         font,
       })
+      makeWidgetTransparent(tf.acroField)
       try {
         tf.setFontSize(f.fontSize)
       } catch {
@@ -634,11 +658,10 @@ export async function writeDocument(
         width,
         height,
         textColor: rgb(0.1, 0.1, 0.12),
-        backgroundColor: rgb(1, 1, 1),
-        borderColor: rgb(0.55, 0.58, 0.62),
-        borderWidth: 1,
+        borderWidth: 0,
         font,
       })
+      makeWidgetTransparent(dd.acroField)
       try {
         dd.setFontSize(f.fontSize)
       } catch {
@@ -662,11 +685,10 @@ export async function writeDocument(
         width,
         height,
         textColor: rgb(0.1, 0.1, 0.12),
-        backgroundColor: rgb(1, 1, 1),
-        borderColor: rgb(0.55, 0.58, 0.62),
-        borderWidth: 1,
+        borderWidth: 0,
         font,
       })
+      makeWidgetTransparent(ol.acroField)
       if (f.value && f.options.includes(f.value)) {
         try {
           ol.select(f.value)
@@ -717,7 +739,7 @@ export async function writeDocument(
         F: 4,
         P: page.ref,
         Rect: [x, y, x + width, y + height],
-        MK: { BC: [0.55, 0.58, 0.62], BG: [0.98, 0.98, 0.99] },
+        MK: { BC: [0.7, 0.7, 0.72] },
       })
       const ref = context.register(dict)
       page.node.addAnnot(ref)

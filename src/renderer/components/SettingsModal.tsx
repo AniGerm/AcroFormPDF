@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AppSettings, UpdateStatus } from '../../shared/types'
+import FieldHelpLabel from './FieldHelpLabel'
 
 interface Props {
   open: boolean
@@ -90,11 +91,19 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
         <p>Version {version}</p>
         <div className="form-grid">
           <div className="form-row">
-            <label htmlFor="author">Autor (Notizen / Signatur-Vorschau)</label>
+            <FieldHelpLabel
+              htmlFor="author"
+              label="Autor (Notizen / Signatur-Vorschau)"
+              help="Name, der bei neuen Notizen und beim Befüllen von Signaturfeldern vorgeschlagen wird."
+            />
             <input id="author" value={author} onChange={(e) => setAuthor(e.target.value)} />
           </div>
           <div className="form-row">
-            <label htmlFor="repo">GitHub-Repository</label>
+            <FieldHelpLabel
+              htmlFor="repo"
+              label="GitHub-Repository"
+              help="owner/repo für Update-Prüfung, z. B. AniGerm/AcroFormPDF."
+            />
             <input id="repo" value={repo} onChange={(e) => setRepo(e.target.value)} />
           </div>
           <label className="check-row">
@@ -103,18 +112,34 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
               checked={checkOnStart}
               onChange={(e) => setCheckOnStart(e.target.checked)}
             />
-            Beim Start auf Updates prüfen
+            <FieldHelpLabel
+              as="span"
+              label="Beim Start auf Updates prüfen"
+              help="Beim Öffnen der App nach einer neueren GitHub-Release-Version suchen."
+            />
           </label>
           <label className="check-row">
             <input type="checkbox" checked={darkMode} onChange={(e) => setDarkMode(e.target.checked)} />
-            Dunkelmodus
+            <FieldHelpLabel
+              as="span"
+              label="Dunkelmodus"
+              help="Dunkle Oberflächenfarben für die Benutzeroberfläche."
+            />
           </label>
           <label className="check-row">
             <input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} />
-            Am Raster einrasten
+            <FieldHelpLabel
+              as="span"
+              label="Einrasten (Raster + Fanglinien)"
+              help="Felder am Raster und an Kanten/Mitten anderer Felder ausrichten; gelbe Hilfslinien beim Verschieben."
+            />
           </label>
           <div className="form-row">
-            <label htmlFor="grid">Rastergröße (pt)</label>
+            <FieldHelpLabel
+              htmlFor="grid"
+              label="Rastergröße (pt)"
+              help="Abstand des Rasters in PDF-Punkten. Shift+Pfeil verschiebt um diese Schrittweite."
+            />
             <input
               id="grid"
               type="number"
@@ -126,9 +151,11 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
           </div>
         </div>
 
-        <h3 className="panel-title" style={{ marginTop: 18 }}>
-          Updates
-        </h3>
+        <FieldHelpLabel
+          as="h3"
+          label="Updates"
+          help="Prüft GitHub-Releases und kann das Installationspaket herunterladen."
+        />
         {update && <p className="muted">{update.message}</p>}
         {update?.phase === 'downloading' && (
           <div className="update-bar">

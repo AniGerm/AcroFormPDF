@@ -21,7 +21,7 @@ interface Props {
 
 const TOOL_GROUPS: { id: ToolMode; label: string; title: string }[][] = [
   [
-    { id: 'select', label: 'Auswahl', title: 'Auswählen' },
+    { id: 'select', label: 'Bearbeiten', title: 'Felder bearbeiten' },
     { id: 'fill', label: 'Befüllen', title: 'Felder befüllen' },
   ],
   [

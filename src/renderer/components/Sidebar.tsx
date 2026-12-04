@@ -7,6 +7,7 @@ import type {
   FormField,
 } from '../../shared/types'
 import { createFieldId } from '../../shared/types'
+import FieldHelpLabel from './FieldHelpLabel'
 
 type Tab = 'fields' | 'marks' | 'favorites' | 'doc'
 
@@ -128,7 +129,11 @@ export default function Sidebar(props: Props) {
                 Berechnungen
               </button>
             </div>
-            <h3 className="panel-title">Auf dem Formular</h3>
+            <FieldHelpLabel
+              as="h3"
+              label="Auf dem Formular"
+              help="Liste aller AcroForm-Felder auf dem PDF. Klick wählt ein Feld zum Bearbeiten."
+            />
             {fields.length === 0 ? (
               <p className="muted">Noch keine Felder.</p>
             ) : (
@@ -161,10 +166,17 @@ export default function Sidebar(props: Props) {
 
             {selected && (
               <>
-                <h3 className="panel-title">Eigenschaften</h3>
+                <FieldHelpLabel
+                  as="h3"
+                  label="Eigenschaften"
+                  help="Technische und sichtbare Eigenschaften des markierten Feldes."
+                />
                 <div className="form-grid">
                   <div className="form-row">
-                    <label>Tag / Feldname</label>
+                    <FieldHelpLabel
+                      label="Tag / Feldname"
+                      help="Technischer AcroForm-Name. T2med und andere Programme füllen das Feld über diesen Namen."
+                    />
                     <input
                       value={selected.name}
                       onChange={(e) => onUpdateField(selected.id, { name: e.target.value })}
@@ -172,7 +184,10 @@ export default function Sidebar(props: Props) {
                   </div>
                   <div className="form-row inline">
                     <div>
-                      <label>Typ</label>
+                      <FieldHelpLabel
+                        label="Typ"
+                        help="Feldart: Text, Liste, Checkbox, Radio, Signatur usw."
+                      />
                       <select
                         value={selected.type}
                         onChange={(e) =>
@@ -189,7 +204,10 @@ export default function Sidebar(props: Props) {
                       </select>
                     </div>
                     <div>
-                      <label>Tab-Reihenfolge</label>
+                      <FieldHelpLabel
+                        label="Tab-Reihenfolge"
+                        help="Reihenfolge, in der die Tab-Taste zwischen den Feldern springt (kleinere Zahl zuerst)."
+                      />
                       <input
                         type="number"
                         value={selected.tabOrder}
@@ -202,7 +220,10 @@ export default function Sidebar(props: Props) {
                     </div>
                   </div>
                   <div className="form-row">
-                    <label>Tooltip</label>
+                    <FieldHelpLabel
+                      label="Tooltip"
+                      help="Hilfetext, den der PDF-Reader anzeigt, wenn man mit der Maus über das Feld fährt."
+                    />
                     <input
                       value={selected.tooltip}
                       onChange={(e) => onUpdateField(selected.id, { tooltip: e.target.value })}
@@ -216,7 +237,11 @@ export default function Sidebar(props: Props) {
                         onUpdateField(selected.id, { required: e.target.checked })
                       }
                     />
-                    Pflichtfeld
+                    <FieldHelpLabel
+                      as="span"
+                      label="Pflichtfeld"
+                      help="Feld muss ausgefüllt sein, bevor das Formular als vollständig gilt."
+                    />
                   </label>
                   <label className="check-row">
                     <input
@@ -226,7 +251,11 @@ export default function Sidebar(props: Props) {
                         onUpdateField(selected.id, { readOnly: e.target.checked })
                       }
                     />
-                    Schreibgeschützt
+                    <FieldHelpLabel
+                      as="span"
+                      label="Schreibgeschützt"
+                      help="Wert ist sichtbar, aber im Reader nicht editierbar."
+                    />
                   </label>
 
                   {(selected.type === 'text' ||
@@ -234,7 +263,10 @@ export default function Sidebar(props: Props) {
                     selected.type === 'listbox') && (
                     <>
                       <div className="form-row">
-                        <label>Inhalt / Testwert</label>
+                        <FieldHelpLabel
+                          label="Inhalt / Testwert"
+                          help="Aktueller Feldwert zum Testen. Wird mit dem PDF gespeichert."
+                        />
                         {selected.type === 'text' ? (
                           <textarea
                             value={selected.value}
@@ -260,7 +292,10 @@ export default function Sidebar(props: Props) {
                       </div>
                       <div className="form-row inline">
                         <div>
-                          <label>Schrift</label>
+                          <FieldHelpLabel
+                            label="Schrift"
+                            help="Standard-PDF-Schrift für den Feldinhalt (Helvetica, Times, Courier)."
+                          />
                           <select
                             value={selected.fontFamily}
                             onChange={(e) =>
@@ -275,7 +310,10 @@ export default function Sidebar(props: Props) {
                           </select>
                         </div>
                         <div>
-                          <label>Größe</label>
+                          <FieldHelpLabel
+                            label="Größe"
+                            help="Schriftgröße in Punkt (pt) innerhalb des Feldes."
+                          />
                           <input
                             type="number"
                             value={selected.fontSize}
@@ -290,7 +328,10 @@ export default function Sidebar(props: Props) {
                       {selected.type === 'text' && (
                         <>
                           <div className="form-row">
-                            <label>Format</label>
+                            <FieldHelpLabel
+                              label="Format"
+                              help="Hinweisformat für den Inhalt (Zahl, Datum, Prozent). Beeinflusst vor allem die Darstellung/Erwartung."
+                            />
                             <select
                               value={selected.format}
                               onChange={(e) =>
@@ -313,7 +354,11 @@ export default function Sidebar(props: Props) {
                                 onUpdateField(selected.id, { multiline: e.target.checked })
                               }
                             />
-                            Mehrzeilig
+                            <FieldHelpLabel
+                              as="span"
+                              label="Mehrzeilig"
+                              help="Erlaubt Zeilenumbrüche im Textfeld."
+                            />
                           </label>
                         </>
                       )}
@@ -322,7 +367,10 @@ export default function Sidebar(props: Props) {
 
                   {(selected.type === 'dropdown' || selected.type === 'listbox') && (
                     <div className="form-row">
-                      <label>Optionen</label>
+                      <FieldHelpLabel
+                        label="Optionen"
+                        help="Eine Option pro Zeile. Das sind die auswählbaren Einträge der Liste."
+                      />
                       <textarea
                         value={selected.options.join('\n')}
                         onChange={(e) =>
@@ -346,14 +394,21 @@ export default function Sidebar(props: Props) {
                           onUpdateField(selected.id, { checked: e.target.checked })
                         }
                       />
-                      Aktiviert
+                      <FieldHelpLabel
+                        as="span"
+                        label="Aktiviert"
+                        help="Ob die Checkbox aktuell gesetzt ist (Testwert)."
+                      />
                     </label>
                   )}
 
                   {selected.type === 'radio' && (
                     <>
                       <div className="form-row">
-                        <label>Gruppe</label>
+                        <FieldHelpLabel
+                          label="Gruppe"
+                          help="Radios mit gleichem Gruppennamen gehören zusammen — nur eine Option ist wählbar."
+                        />
                         <input
                           value={selected.radioGroup}
                           onChange={(e) =>
@@ -362,7 +417,10 @@ export default function Sidebar(props: Props) {
                         />
                       </div>
                       <div className="form-row">
-                        <label>Exportwert</label>
+                        <FieldHelpLabel
+                          label="Exportwert"
+                          help="Wert, den Checkbox/Radio liefert, wenn die Option gewählt ist (z. B. Yes oder m)."
+                        />
                         <input
                           value={selected.exportValue}
                           onChange={(e) =>
@@ -375,7 +433,10 @@ export default function Sidebar(props: Props) {
 
                   {selected.type === 'button' && (
                     <div className="form-row">
-                      <label>Beschriftung</label>
+                      <FieldHelpLabel
+                        label="Beschriftung"
+                        help="Sichtbarer Text auf der Schaltfläche."
+                      />
                       <input
                         value={selected.buttonLabel}
                         onChange={(e) =>
@@ -387,7 +448,10 @@ export default function Sidebar(props: Props) {
 
                   {selected.type === 'signature' && (
                     <div className="form-row">
-                      <label>Signaturtext (Darstellung)</label>
+                      <FieldHelpLabel
+                        label="Signaturtext (Darstellung)"
+                        help="Nur visuelle Darstellung im PDF (kein Zertifikat). Typischerweise Name oder Kürzel."
+                      />
                       <input
                         value={selected.value}
                         onChange={(e) => onUpdateField(selected.id, { value: e.target.value })}
@@ -398,9 +462,16 @@ export default function Sidebar(props: Props) {
 
                   {selected.type === 'text' && (
                     <>
-                      <h3 className="panel-title">Berechnung</h3>
+                      <FieldHelpLabel
+                        as="h3"
+                        label="Berechnung"
+                        help="Zielfeld aus anderen Textfeldern berechnen. Operator wählen und Quellfelder anhaken. Details unter Hilfe."
+                      />
                       <div className="form-row">
-                        <label>Operation</label>
+                        <FieldHelpLabel
+                          label="Operation"
+                          help="SUM Summe, AVG Mittel, PRD Produkt, MIN/MAX Extremwerte, SUB erstes Feld minus die übrigen."
+                        />
                         <select
                           value={selected.calculateOp ?? ''}
                           onChange={(e) =>
@@ -417,6 +488,11 @@ export default function Sidebar(props: Props) {
                           ))}
                         </select>
                       </div>
+                      {selected.calculateOp && (
+                        <p className="muted" style={{ marginBottom: 8 }}>
+                          Quellfelder (Zahlenwerte) anhaken:
+                        </p>
+                      )}
                       {selected.calculateOp &&
                         textFields
                           .filter((f) => f.id !== selected.id)
@@ -456,7 +532,11 @@ export default function Sidebar(props: Props) {
 
         {tab === 'marks' && (
           <>
-            <h3 className="panel-title">Annotationen</h3>
+            <FieldHelpLabel
+              as="h3"
+              label="Annotationen"
+              help="Markierungen und Kommentare auf dem PDF (Highlighter, Notizen, Stempel …)."
+            />
             {annotations.length === 0 ? (
               <p className="muted">Noch keine Markierungen.</p>
             ) : (
@@ -486,7 +566,10 @@ export default function Sidebar(props: Props) {
             {selectedAnn && (
               <div className="form-grid">
                 <div className="form-row">
-                  <label>Farbe</label>
+                  <FieldHelpLabel
+                    label="Farbe"
+                    help="Farbe der Markierung oder des Stempels."
+                  />
                   <input
                     type="color"
                     value={selectedAnn.color || '#ffe066'}
@@ -496,7 +579,10 @@ export default function Sidebar(props: Props) {
                   />
                 </div>
                 <div className="form-row">
-                  <label>Text</label>
+                  <FieldHelpLabel
+                    label="Text"
+                    help="Notiz- oder Stempeltext, der auf der Seite erscheint."
+                  />
                   <textarea
                     value={selectedAnn.text}
                     onChange={(e) =>
@@ -516,31 +602,47 @@ export default function Sidebar(props: Props) {
 
         {tab === 'doc' && (
           <>
-            <h3 className="panel-title">Kopf / Fuß / Wasserzeichen</h3>
+            <FieldHelpLabel
+              as="h3"
+              label="Kopf / Fuß / Wasserzeichen"
+              help="Beim Speichern werden diese Texte auf alle Seiten gezeichnet (Chrome). Leer lassen = keine Änderung."
+            />
             <div className="form-grid">
               <div className="form-row">
-                <label>Kopfzeile</label>
+                <FieldHelpLabel
+                  label="Kopfzeile"
+                  help="Text oben auf jeder Seite (wird in den PDF-Inhalt eingebrannt)."
+                />
                 <input
                   value={meta.headerText}
                   onChange={(e) => onUpdateMeta({ headerText: e.target.value })}
                 />
               </div>
               <div className="form-row">
-                <label>Fußzeile</label>
+                <FieldHelpLabel
+                  label="Fußzeile"
+                  help="Text unten auf jeder Seite."
+                />
                 <input
                   value={meta.footerText}
                   onChange={(e) => onUpdateMeta({ footerText: e.target.value })}
                 />
               </div>
               <div className="form-row">
-                <label>Wasserzeichen</label>
+                <FieldHelpLabel
+                  label="Wasserzeichen"
+                  help="Großer, gedrehter Hinweistext quer über die Seite (z. B. ENTWURF)."
+                />
                 <input
                   value={meta.watermarkText}
                   onChange={(e) => onUpdateMeta({ watermarkText: e.target.value })}
                 />
               </div>
               <div className="form-row">
-                <label>Wasserzeichen-Deckkraft</label>
+                <FieldHelpLabel
+                  label="Wasserzeichen-Deckkraft"
+                  help="Transparenz des Wasserzeichens von 0.05 (sehr blass) bis 0.5."
+                />
                 <input
                   type="number"
                   min={0.05}
@@ -558,7 +660,11 @@ export default function Sidebar(props: Props) {
 
         {tab === 'favorites' && (
           <>
-            <h3 className="panel-title">Tag-Bibliothek</h3>
+            <FieldHelpLabel
+              as="h3"
+              label="Tag-Bibliothek"
+              help="Gespeicherte Feldvorlagen (Name, Typ, Optionen). Klick platziert sie auf dem Formular."
+            />
             <div className="btn-row" style={{ marginBottom: 12 }}>
               <button type="button" className="btn" onClick={onImportFavorites}>
                 Import

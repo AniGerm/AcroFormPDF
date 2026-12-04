@@ -127,7 +127,7 @@ export function buildAppMenu(win: BrowserWindow | null): void {
     {
       label: 'Hilfe',
       submenu: [
-        { label: 'Tastenkürzel…', click: () => send('shortcuts') },
+        { label: 'Hilfe…', click: () => send('shortcuts') },
         { label: 'Auf Updates prüfen…', click: () => send('check-updates') },
         {
           label: 'GitHub-Repository',

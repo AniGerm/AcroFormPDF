@@ -1,4 +1,4 @@
-import { PDFDocument } from 'pdf-lib'
+import { PDFDict, PDFDocument, PDFName } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_FIELD, type FormField } from '../../shared/types'
 import { fieldsToFdf, fieldsToXfdf, parseFieldValues } from './fdf'
@@ -178,6 +178,15 @@ describe('AcroForm Kern: schreiben → lesen', () => {
 
     expect(byName(extracted, 'ok_button').type).toBe('button')
     expect(byName(extracted, 'arzt_sig').type).toBe('signature')
+
+    // Text widgets must not keep an opaque fill that covers underlying PDF text.
+    const doc = await PDFDocument.load(writtenBuf)
+    const tf = doc.getForm().getTextField('patient_name')
+    const widget = tf.acroField.getWidgets()[0]
+    expect(widget?.getBorderStyle()?.getWidth() ?? 0).toBe(0)
+    const mk = widget?.dict.lookup(PDFName.of('MK'))
+    expect(mk).toBeInstanceOf(PDFDict)
+    expect((mk as PDFDict).has(PDFName.of('BG'))).toBe(false)
   })
 
   it('erneutes Speichern behält gefüllte Werte (Fill-Roundtrip)', async () => {

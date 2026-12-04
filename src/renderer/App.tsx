@@ -199,12 +199,8 @@ export default function App() {
         if (!path) return
         const fresh = buffer.slice(0)
         const sizes = await getPageSizes(fresh)
-        let fields = active.fields
-        try {
-          fields = await extractFields(fresh)
-        } catch {
-          /* keep */
-        }
+        // Keep in-memory fields (same IDs) so selection/editing still works after save.
+        // Re-extracting would mint new IDs and leave the UI unable to edit the selection.
         setTabs((prev) =>
           prev.map((t) =>
             t.id === active.id
@@ -214,7 +210,7 @@ export default function App() {
                   name: fileTitle(path),
                   data: fresh,
                   pageSizes: sizes,
-                  fields,
+                  fields: t.fields,
                   annotations: [],
                   // Chrome (header/footer/watermark) is baked into bytes — clear to avoid stacking.
                   meta: { ...DEFAULT_DOC_META },

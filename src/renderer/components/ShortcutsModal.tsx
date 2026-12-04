@@ -3,7 +3,7 @@ interface Props {
   onClose: () => void
 }
 
-const ROWS: [string, string][] = [
+const SHORTCUTS: [string, string][] = [
   ['Ctrl/Cmd+O', 'Öffnen'],
   ['Ctrl/Cmd+S', 'Speichern'],
   ['Ctrl/Cmd+Shift+S', 'Speichern unter'],
@@ -13,24 +13,57 @@ const ROWS: [string, string][] = [
   ['Ctrl/Cmd+C / V', 'Feld kopieren / einfügen'],
   ['Ctrl/Cmd+F', 'Suchen'],
   ['Ctrl/Cmd+B', 'Navigation'],
+  ['Pfeiltasten', 'Markiertes Feld 1 pt verschieben'],
+  ['Shift+Pfeiltasten', 'Markiertes Feld um Rastergröße verschieben'],
+  ['Enter / Shift+Enter', 'Nächster / vorheriger Suchtreffer'],
   ['Delete', 'Auswahl löschen'],
   ['Ctrl/Cmd+= / -', 'Zoom'],
+]
+
+const CALC_OPS: [string, string][] = [
+  ['SUM', 'Summe aller Quellfelder'],
+  ['AVG', 'Mittelwert der Quellfelder'],
+  ['PRD', 'Produkt (Multiplikation) aller Quellfelder'],
+  ['MIN', 'Kleinster Wert'],
+  ['MAX', 'Größter Wert'],
+  ['SUB', 'Erstes Quellfeld minus die übrigen (a − b − c …)'],
 ]
 
 export default function ShortcutsModal({ open, onClose }: Props) {
   if (!open) return null
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>Tastenkürzel</h2>
+      <div className="modal wide" onClick={(e) => e.stopPropagation()}>
+        <h2>Hilfe</h2>
+
+        <h3 className="panel-title">Tastenkürzel</h3>
         <div className="shortcut-grid">
-          {ROWS.map(([k, v]) => (
+          {SHORTCUTS.map(([k, v]) => (
             <div key={k} className="shortcut-row">
               <kbd>{k}</kbd>
               <span>{v}</span>
             </div>
           ))}
         </div>
+
+        <h3 className="panel-title" style={{ marginTop: 18 }}>
+          Berechnungen
+        </h3>
+        <p className="muted" style={{ marginBottom: 10 }}>
+          Ein Textfeld als Ziel wählen → unter „Berechnung“ eine Operation setzen und die
+          Quellfelder anhaken. Die Vorschau aktualisiert sich mit „Berechnungen“; beim Speichern
+          wird eine AcroForm-Aktion (<code>AFSimple_Calculate</code>) geschrieben. Quellwerte
+          müssen Zahlen sein.
+        </p>
+        <div className="shortcut-grid">
+          {CALC_OPS.map(([k, v]) => (
+            <div key={k} className="shortcut-row">
+              <kbd>{k}</kbd>
+              <span>{v}</span>
+            </div>
+          ))}
+        </div>
+
         <div className="btn-row" style={{ marginTop: 16 }}>
           <button type="button" className="btn primary" onClick={onClose}>
             Schließen

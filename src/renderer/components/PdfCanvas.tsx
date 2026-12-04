@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { pdfRectToScreen, screenRectToPdf } from '../lib/coords'
+import { snapFieldPlacement, type SnapGuide } from '../lib/fieldSnap'
 import type {
   Annotation,
   AnnotationType,
@@ -182,10 +183,18 @@ export default function PdfCanvas({
     points: { x: number; y: number }[]
   } | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [snapGuides, setSnapGuides] = useState<{
+    pageIndex: number
+    guides: SnapGuide[]
+  } | null>(null)
   const fieldsRef = useRef(fields)
   const annsRef = useRef(annotations)
+  const selectedIdsRef = useRef(selectedIds)
+  const editingIdRef = useRef(editingId)
   fieldsRef.current = fields
   annsRef.current = annotations
+  selectedIdsRef.current = selectedIds
+  editingIdRef.current = editingId
 
   useEffect(() => {
     let cancelled = false
@@ -250,7 +259,19 @@ export default function PdfCanvas({
   }
 
   const snap = useCallback(
-    (rect: PdfRect) => snapRect(rect, gridSize, snapToGrid),
+    (rect: PdfRect, pageIndex: number, excludeIds: string[] = []) => {
+      const others = fieldsRef.current
+        .filter((f) => f.pageIndex === pageIndex && !excludeIds.includes(f.id))
+        .map((f) => f.rect)
+      const result = snapFieldPlacement(rect, others, {
+        enabled: snapToGrid,
+        tolerance: 4,
+        gridSize,
+        gridEnabled: snapToGrid,
+        snapRect,
+      })
+      return result
+    },
     [gridSize, snapToGrid],
   )
 
@@ -263,6 +284,42 @@ export default function PdfCanvas({
     [onChangeAnnotations],
   )
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (editingIdRef.current) return
+      const ids = selectedIdsRef.current
+      if (!ids.length) return
+      const step = e.shiftKey ? gridSize : 1
+      let dx = 0
+      let dy = 0
+      if (e.key === 'ArrowLeft') dx = -step
+      else if (e.key === 'ArrowRight') dx = step
+      else if (e.key === 'ArrowUp') dy = step
+      else if (e.key === 'ArrowDown') dy = -step
+      else return
+      e.preventDefault()
+      commitFields(
+        fieldsRef.current.map((f) =>
+          ids.includes(f.id)
+            ? { ...f, rect: { ...f.rect, x: f.rect.x + dx, y: f.rect.y + dy } }
+            : f,
+        ),
+      )
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [commitFields, gridSize])
+
   const makeField = (
     type: FormField['type'],
     pageIndex: number,
@@ -270,13 +327,15 @@ export default function PdfCanvas({
   ): FormField => {
     const names = fieldsRef.current.map((f) => f.name)
     const name = defaultFieldName(type, names)
+    const placed = snap(rect, pageIndex)
+    setSnapGuides(placed.guides.length ? { pageIndex, guides: placed.guides } : null)
     return {
       ...DEFAULT_FIELD,
       id: createFieldId(),
       name,
       type,
       pageIndex,
-      rect: snap(rect),
+      rect: placed.rect,
       tabOrder: fieldsRef.current.length + 1,
       radioGroup: type === 'radio' ? 'Gruppe1' : '',
       exportValue: type === 'radio' ? name : type === 'checkbox' ? 'Yes' : '',
@@ -294,7 +353,7 @@ export default function PdfCanvas({
     id: createAnnotationId(),
     type,
     pageIndex,
-    rect: snap(rect),
+    rect: snap(rect, pageIndex).rect,
     color: defaultAnnColor(type),
     text,
     author: authorName,
@@ -387,7 +446,8 @@ export default function PdfCanvas({
           pageH,
           zoom,
         ),
-      )
+        pageIndex,
+      ).rect
       const names = fieldsRef.current.map((f) => f.name)
       const name = names.includes(fav.name) ? defaultFieldName(fav.type, names) : fav.name
       const next: FormField = {
@@ -467,12 +527,31 @@ export default function PdfCanvas({
       }
 
       if (d.kind === 'move' || d.kind === 'resize') {
+        const primaryId = d.ids[0]
+        const primaryOrigin = primaryId ? d.origin.get(primaryId) : null
+        let moveDx = dx
+        let moveDy = -dy
+        let guides: SnapGuide[] = []
+        if (d.kind === 'move' && primaryOrigin && primaryId) {
+          const tentative = {
+            ...primaryOrigin,
+            x: primaryOrigin.x + dx,
+            y: primaryOrigin.y - dy,
+          }
+          const aligned = snap(tentative, d.pageIndex, d.ids)
+          moveDx = aligned.rect.x - primaryOrigin.x
+          moveDy = aligned.rect.y - primaryOrigin.y
+          guides = aligned.guides
+        }
+        setSnapGuides(guides.length ? { pageIndex: d.pageIndex, guides } : null)
         commitFields(
           fieldsRef.current.map((f) => {
             if (!d.ids.includes(f.id)) return f
             const o = d.origin.get(f.id)
             if (!o) return f
-            if (d.kind === 'move') return { ...f, rect: { ...o, x: o.x + dx, y: o.y - dy } }
+            if (d.kind === 'move') {
+              return { ...f, rect: { ...o, x: o.x + moveDx, y: o.y + moveDy } }
+            }
             if (!d.handle) return f
             const screen = pdfRectToScreen(o, pageH, 1)
             let { left, top, width: w, height: h } = screen
@@ -488,7 +567,8 @@ export default function PdfCanvas({
               h = Math.max(8, screen.height - sdy)
               top = screen.top + sdy
             }
-            return { ...f, rect: screenRectToPdf({ left, top, width: w, height: h }, pageH, 1) }
+            const raw = screenRectToPdf({ left, top, width: w, height: h }, pageH, 1)
+            return { ...f, rect: snap(raw, d.pageIndex, d.ids).rect }
           }),
         )
         return
@@ -541,7 +621,7 @@ export default function PdfCanvas({
 
       if (d.kind === 'ink' && d.inkScreen && d.inkScreen.length > 0) {
         const pdfPts = d.inkScreen.map((p) => screenToPdfPoint(p.x, p.y, pageH, zoom))
-        const rect = snap(pointsBBox(pdfPts))
+        const rect = snap(pointsBBox(pdfPts), d.pageIndex).rect
         const ann: Annotation = {
           ...makeAnnotation('ink', d.pageIndex, rect),
           points: pdfPts,
@@ -581,18 +661,21 @@ export default function PdfCanvas({
         setDrawPreview(null)
       } else if (d.kind === 'move' || d.kind === 'resize') {
         commitFields(
-          fieldsRef.current.map((f) =>
-            d.ids.includes(f.id) ? { ...f, rect: snap(f.rect) } : f,
-          ),
+          fieldsRef.current.map((f) => {
+            if (!d.ids.includes(f.id)) return f
+            const placed = snap(f.rect, d.pageIndex, d.ids)
+            return { ...f, rect: placed.rect }
+          }),
         )
       } else if ((d.kind === 'move-ann' || d.kind === 'resize-ann') && d.annId) {
         commitAnns(
           annsRef.current.map((a) =>
-            a.id === d.annId ? { ...a, rect: snap(a.rect) } : a,
+            a.id === d.annId ? { ...a, rect: snap(a.rect, d.pageIndex).rect } : a,
           ),
         )
       }
 
+      setSnapGuides(null)
       drag.current = null
     }
 
@@ -744,6 +827,23 @@ export default function PdfCanvas({
               style={{ width: w, height: h }}
             />
             <div className="field-layer">
+              {snapGuides?.pageIndex === i &&
+                snapGuides.guides.map((g, gi) => {
+                  if (g.orientation === 'v') {
+                    const left = g.position * zoom
+                    return (
+                      <div
+                        key={`sg-v-${gi}`}
+                        className="snap-guide v"
+                        style={{ left }}
+                      />
+                    )
+                  }
+                  const top = (size.height - g.position) * zoom
+                  return (
+                    <div key={`sg-h-${gi}`} className="snap-guide h" style={{ top }} />
+                  )
+                })}
               {searchHits.map((hit, hi) => {
                 if (hit.pageIndex !== i || !hit.rect) return null
                 const screen = pdfRectToScreen(hit.rect, size.height, zoom)
