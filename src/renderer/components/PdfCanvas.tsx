@@ -213,7 +213,13 @@ export default function PdfCanvas({
         if (!ctx) continue
         canvas.width = viewport.width
         canvas.height = viewport.height
-        await page.render({ canvasContext: ctx, viewport }).promise
+        // Own HTML overlays draw fields; skip pdf.js widget appearances
+        // so saved values are not shown twice (canvas + overlay).
+        await page.render({
+          canvasContext: ctx,
+          viewport,
+          annotationMode: pdfjs.AnnotationMode.DISABLE,
+        }).promise
       }
     })()
     return () => {
