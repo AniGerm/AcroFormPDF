@@ -1,7 +1,7 @@
 interface Props {
   label: string
   help: string
-  as?: 'label' | 'h3' | 'span'
+  as?: 'label' | 'h3' | 'h4' | 'span'
   className?: string
   htmlFor?: string
 }
@@ -29,6 +29,14 @@ export default function FieldHelpLabel({
         <span className="help-label-text">{label}</span>
         {tip}
       </h3>
+    )
+  }
+  if (as === 'h4') {
+    return (
+      <h4 className={cls}>
+        <span className="help-label-text">{label}</span>
+        {tip}
+      </h4>
     )
   }
   if (as === 'span') {

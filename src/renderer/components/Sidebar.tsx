@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react'
 import type {
   Annotation,
   CalculateOp,
@@ -8,6 +9,12 @@ import type {
 } from '../../shared/types'
 import { createFieldId } from '../../shared/types'
 import FieldHelpLabel from './FieldHelpLabel'
+import {
+  catalogDisplayName,
+  catalogEntryToFavorite,
+  filterCatalog,
+  groupCatalog,
+} from '../lib/t2Catalog'
 
 type Tab = 'fields' | 'marks' | 'favorites' | 'doc'
 
@@ -75,9 +82,23 @@ export default function Sidebar(props: Props) {
     onImportFavorites,
   } = props
 
+  const [catalogQuery, setCatalogQuery] = useState('')
   const selected = fields.find((f) => f.id === selectedIds[0]) ?? null
   const selectedAnn = annotations.find((a) => a.id === selectedAnnotationId) ?? null
   const textFields = fields.filter((f) => f.type === 'text')
+  const catalogGroups = useMemo(
+    () => groupCatalog(filterCatalog(catalogQuery)),
+    [catalogQuery],
+  )
+  const filteredUserFavorites = useMemo(() => {
+    const q = catalogQuery.trim()
+    if (!q) return favorites
+    return favorites.filter((f) => {
+      const label = f.label ?? f.name
+      const hay = `${label} ${f.name} ${f.type}`
+      return hay.toLowerCase().includes(q.toLowerCase())
+    })
+  }, [favorites, catalogQuery])
 
   function addFavorite() {
     if (!selected) return
@@ -95,6 +116,7 @@ export default function Sidebar(props: Props) {
       required: selected.required,
       tooltip: selected.tooltip,
       format: selected.format,
+      label: selected.tooltip || selected.name,
     }
     onFavoritesChange([fav, ...favorites.filter((f) => f.name !== fav.name)])
   }
@@ -718,8 +740,20 @@ export default function Sidebar(props: Props) {
             <FieldHelpLabel
               as="h3"
               label="Tag-Bibliothek"
-              help="Gespeicherte Feldvorlagen (Name, Typ, Optionen). Klick platziert sie auf dem Formular."
+              help="Eigene Favoriten und T2med-Platzhalter. Suche filtert beide Listen; Platzieren setzt den technischen Tag als Feldname."
             />
+            <div className="form-row" style={{ marginBottom: 10 }}>
+              <FieldHelpLabel
+                label="Suche"
+                help="Fuzzy-Suche über Klarname, technischen Tag und Kategorie (z. B. Nachname oder Patient)."
+              />
+              <input
+                type="search"
+                value={catalogQuery}
+                placeholder="z. B. Nachname, Patient, PLZ…"
+                onChange={(e) => setCatalogQuery(e.target.value)}
+              />
+            </div>
             <div className="btn-row" style={{ marginBottom: 12 }}>
               <button type="button" className="btn" onClick={onImportFavorites}>
                 Import
@@ -728,27 +762,89 @@ export default function Sidebar(props: Props) {
                 Export
               </button>
             </div>
-            {favorites.map((fav) => (
-              <div key={fav.id} className="fav-item" data-type={fav.type}>
-                <span className="dot" />
-                <div className="grow">
-                  <div className="name">{fav.name}</div>
-                  <div className="sub">{TYPE_LABEL[fav.type] || fav.type}</div>
-                </div>
-                <button type="button" className="btn ghost" onClick={() => onPlaceFavorite(fav)}>
-                  Platzieren
-                </button>
-                <button
-                  type="button"
-                  className="btn danger"
-                  onClick={() =>
-                    onFavoritesChange(favorites.filter((f) => f.id !== fav.id))
-                  }
-                >
-                  ×
-                </button>
-              </div>
-            ))}
+
+            <FieldHelpLabel
+              as="h4"
+              label="Eigene Favoriten"
+              help="Von Ihnen gespeicherte oder importierte Feldvorlagen."
+            />
+            {filteredUserFavorites.length === 0 ? (
+              <p className="muted-hint">Keine eigenen Favoriten{catalogQuery ? ' für diese Suche' : ''}.</p>
+            ) : (
+              filteredUserFavorites.map((fav) => {
+                const display =
+                  fav.label && fav.name
+                    ? `${fav.label}{${fav.name.replace(/^\$\{|\}$/g, '')}}`
+                    : fav.name
+                return (
+                  <div key={fav.id} className="fav-item" data-type={fav.type}>
+                    <span className="dot" />
+                    <div className="grow">
+                      <div className="name" title={fav.name}>
+                        {display}
+                      </div>
+                      <div className="sub">{TYPE_LABEL[fav.type] || fav.type}</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      onClick={() => onPlaceFavorite(fav)}
+                    >
+                      Platzieren
+                    </button>
+                    <button
+                      type="button"
+                      className="btn danger"
+                      onClick={() =>
+                        onFavoritesChange(favorites.filter((f) => f.id !== fav.id))
+                      }
+                    >
+                      ×
+                    </button>
+                  </div>
+                )
+              })
+            )}
+
+            <FieldHelpLabel
+              as="h4"
+              label="T2med-Katalog"
+              help="Vollständige Platzhalterliste aus T2med (Felder und Funktionen), gegliedert wie in der Platzhalter-PDF."
+            />
+            {catalogGroups.length === 0 ? (
+              <p className="muted-hint">Keine Treffer im T2med-Katalog.</p>
+            ) : (
+              catalogGroups.map((group, gi) => {
+                const showCat =
+                  gi === 0 || catalogGroups[gi - 1]!.category !== group.category
+                return (
+                  <div key={`${group.category}-${group.section}`} className="catalog-group">
+                    {showCat && (
+                      <div className="catalog-cat">Platzhalter ‚{group.category}‘</div>
+                    )}
+                    <div className="catalog-section">{group.section}</div>
+                    {group.entries.map((entry) => (
+                      <div key={entry.name} className="fav-item" data-type="text">
+                        <span className="dot" />
+                        <div className="grow">
+                          <div className="name" title={entry.name}>
+                            {catalogDisplayName(entry)}
+                          </div>
+                          <div className="sub">Textfeld · {group.section}</div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          onClick={() => onPlaceFavorite(catalogEntryToFavorite(entry))}
+                        >
+                          Platzieren
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )
+              })
+            )}
           </>
         )}
       </div>
