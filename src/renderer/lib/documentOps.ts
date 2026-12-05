@@ -131,9 +131,29 @@ export async function flattenForm(bytes: ArrayBuffer): Promise<Uint8Array> {
   try {
     form.flatten()
   } catch {
+    // Word widgets without /AP/N make removeField throw — drop annots manually.
     for (const field of [...form.getFields()]) {
       try {
-        form.removeField(field)
+        for (const widget of field.acroField.getWidgets()) {
+          const ref = doc.context.getObjectRef(widget.dict) ?? field.ref
+          for (const page of doc.getPages()) {
+            try {
+              page.node.removeAnnot(ref)
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+        try {
+          form.acroForm.removeField(field.acroField)
+        } catch {
+          /* ignore */
+        }
+        try {
+          doc.context.delete(field.ref)
+        } catch {
+          /* ignore */
+        }
       } catch {
         /* ignore */
       }

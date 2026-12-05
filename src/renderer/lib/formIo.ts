@@ -210,6 +210,72 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } {
   return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255 }
 }
 
+/**
+ * Word / LibreOffice AcroForm text widgets often omit `/AP /N`.
+ * pdf-lib's `removeField` calls `getNormalAppearance()` and throws
+ * `Unexpected N type: undefined` — invent a tiny empty appearance so removal works.
+ */
+function ensureWidgetNormalAppearance(
+  doc: PDFDocument,
+  widget: { dict: PDFDict },
+): void {
+  try {
+    const existing = widget.dict.lookup(PDFName.of('AP'))
+    const ap: PDFDict =
+      existing instanceof PDFDict ? existing : doc.context.obj({})
+    if (!(existing instanceof PDFDict)) {
+      widget.dict.set(PDFName.of('AP'), ap)
+    }
+    const n = ap.get(PDFName.of('N'))
+    if (n) return
+    const stream = doc.context.stream(new Uint8Array(), {
+      Type: 'XObject',
+      Subtype: 'Form',
+      BBox: [0, 0, 0, 0],
+    })
+    ap.set(PDFName.of('N'), doc.context.register(stream))
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Strip every AcroForm field, tolerating widgets without appearance streams. */
+function removeAllFields(doc: PDFDocument): void {
+  const form = doc.getForm()
+  for (const existing of [...form.getFields()]) {
+    try {
+      for (const w of existing.acroField.getWidgets()) {
+        ensureWidgetNormalAppearance(doc, w)
+      }
+      form.removeField(existing)
+    } catch {
+      try {
+        const acro = existing.acroField
+        const widgetRefs: ReturnType<typeof doc.context.getObjectRef>[] = []
+        for (const w of acro.getWidgets()) {
+          widgetRefs.push(doc.context.getObjectRef(w.dict) ?? existing.ref)
+        }
+        widgetRefs.push(existing.ref)
+        for (const page of doc.getPages()) {
+          for (const ref of widgetRefs) {
+            if (ref) {
+              try {
+                page.node.removeAnnot(ref)
+              } catch {
+                /* ignore */
+              }
+            }
+          }
+        }
+        form.acroForm.removeField(acro)
+        doc.context.delete(existing.ref)
+      } catch {
+        /* last resort: leave orphan and continue */
+      }
+    }
+  }
+}
+
 export async function getPageSizes(bytes: ArrayBuffer): Promise<PageSize[]> {
   const doc = await PDFDocument.load(bytes, { ignoreEncryption: true })
   return doc.getPages().map((p) => {
@@ -551,10 +617,8 @@ export async function writeDocument(
   }
 
   const doc = await PDFDocument.load(working, { ignoreEncryption: true })
+  removeAllFields(doc)
   const form = doc.getForm()
-  for (const existing of [...form.getFields()]) {
-    form.removeField(existing)
-  }
 
   const pages = doc.getPages()
   const fontCache = new Map<string, PDFFont>()

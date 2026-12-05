@@ -44,7 +44,18 @@ function preloadPath(): string {
   return candidates[0]
 }
 
+function appIconPath(): string | undefined {
+  const candidates = [
+    path.join(process.resourcesPath, 'resources', 'icon.png'),
+    path.join(process.resourcesPath, 'icon.png'),
+    path.join(__dirname, '../../resources/icon.png'),
+    path.join(app.getAppPath(), 'resources/icon.png'),
+  ]
+  return candidates.find((p) => fs.existsSync(p))
+}
+
 function createWindow(): BrowserWindow {
+  const icon = appIconPath()
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -53,6 +64,7 @@ function createWindow(): BrowserWindow {
     title: 'AcroForm PDF',
     backgroundColor: '#f5f5f7',
     show: false,
+    ...(icon ? { icon } : {}),
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     webPreferences: {
       preload: preloadPath(),

@@ -150,8 +150,13 @@ export default function App() {
       const created: DocTab[] = []
       for (const file of result) {
         const copy = file.data.slice(0)
-        const sizes = await getPageSizes(copy)
-        const fields = await extractFields(copy)
+        const sizes = await getPageSizes(copy.slice(0))
+        let fields: FormField[] = []
+        try {
+          fields = await extractFields(copy.slice(0))
+        } catch (extractErr) {
+          console.warn('AcroForm-Felder konnten nicht gelesen werden:', extractErr)
+        }
         created.push({
           id: createDocId(),
           path: file.path,

@@ -198,28 +198,35 @@ export default function PdfCanvas({
 
   useEffect(() => {
     let cancelled = false
-    const task = pdfjs.getDocument({ data: data.slice(0) }).promise
     void (async () => {
-      const pdf = await task
-      if (cancelled) return
-      setPageCount(pdf.numPages)
-      for (let i = 1; i <= pdf.numPages; i++) {
-        const page = await pdf.getPage(i)
+      try {
+        const pdf = await pdfjs.getDocument({
+          data: data.slice(0),
+          useSystemFonts: true,
+          isEvalSupported: false,
+        } as Parameters<typeof pdfjs.getDocument>[0]).promise
         if (cancelled) return
-        const viewport = page.getViewport({ scale: zoom })
-        const canvas = canvasRefs.current[i - 1]
-        if (!canvas) continue
-        const ctx = canvas.getContext('2d')
-        if (!ctx) continue
-        canvas.width = viewport.width
-        canvas.height = viewport.height
-        // Own HTML overlays draw fields; skip pdf.js widget appearances
-        // so saved values are not shown twice (canvas + overlay).
-        await page.render({
-          canvasContext: ctx,
-          viewport,
-          annotationMode: pdfjs.AnnotationMode.DISABLE,
-        }).promise
+        setPageCount(pdf.numPages)
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const page = await pdf.getPage(i)
+          if (cancelled) return
+          const viewport = page.getViewport({ scale: zoom })
+          const canvas = canvasRefs.current[i - 1]
+          if (!canvas) continue
+          const ctx = canvas.getContext('2d')
+          if (!ctx) continue
+          canvas.width = viewport.width
+          canvas.height = viewport.height
+          // Own HTML overlays draw fields; skip pdf.js widget appearances
+          // so saved values are not shown twice (canvas + overlay).
+          await page.render({
+            canvasContext: ctx,
+            viewport,
+            annotationMode: pdfjs.AnnotationMode.DISABLE,
+          }).promise
+        }
+      } catch (err) {
+        console.warn('PDF-Seite konnte nicht gerendert werden:', err)
       }
     })()
     return () => {
