@@ -50,7 +50,8 @@ describe('T2_CATALOG', () => {
   it('catalogEntryToFavorite setzt Tag und Tooltip', () => {
     const e = T2_CATALOG.find((x) => x.name === '${Patient.nachname}')!
     const fav = catalogEntryToFavorite(e)
-    expect(fav.name).toBe('${Patient.nachname}')
+    expect(fav.name).toBe('Nachname')
+    expect(fav.placeholder).toBe('${Patient.nachname}')
     expect(fav.label).toBe('Nachname')
     expect(fav.tooltip).toBe('Nachname')
     expect(fav.type).toBe('text')

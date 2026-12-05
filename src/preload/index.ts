@@ -27,6 +27,8 @@ const api = {
   ): Promise<string | null> => ipcRenderer.invoke('save-pdf-dialog', suggestedName, data),
   savePdf: (filePath: string, data: ArrayBuffer): Promise<string> =>
     ipcRenderer.invoke('save-pdf', filePath, data),
+  writeBesidePdf: (pdfPath: string, content: string): Promise<string> =>
+    ipcRenderer.invoke('write-beside-pdf', pdfPath, content),
   exportFavoritesDialog: (favorites: FavoriteField[]): Promise<string | null> =>
     ipcRenderer.invoke('export-favorites-dialog', favorites),
   importFavoritesDialog: (): Promise<FavoriteField[] | null> =>

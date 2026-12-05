@@ -441,7 +441,7 @@ export interface T2CatalogGroup {
 export function catalogEntryToFavorite(entry: T2CatalogEntry): FavoriteField {
   return {
     id: createFieldId(),
-    name: entry.name,
+    name: entry.label,
     type: 'text',
     fontSize: 11,
     fontFamily: 'Helvetica',
@@ -452,6 +452,7 @@ export function catalogEntryToFavorite(entry: T2CatalogEntry): FavoriteField {
     exportValue: 'Yes',
     required: false,
     tooltip: entry.label,
+    placeholder: entry.name,
     format: 'none',
     label: entry.label,
   }

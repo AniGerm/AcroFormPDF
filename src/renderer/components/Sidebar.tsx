@@ -196,12 +196,25 @@ export default function Sidebar(props: Props) {
                 <div className="form-grid">
                   <div className="form-row">
                     <FieldHelpLabel
-                      label="Tag / Feldname"
-                      help="Technischer AcroForm-Name. T2med und andere Programme füllen das Feld über diesen Namen."
+                      label="Feldname"
+                      help="Name im PDF, den T2med in der Feldliste anzeigt. Keinen Punkt verwenden: ein Punkt zerlegt das Feld, und Auswahlfelder verschwinden dann."
                     />
                     <input
                       value={selected.name}
                       onChange={(e) => onUpdateField(selected.id, { name: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-row">
+                    <FieldHelpLabel
+                      label="Platzhalter"
+                      help="T2med-Platzhalter für die Zuordnungsdatei (Name.meta.json), z. B. ${Patient.nachname}. T2med liest den Platzhalter nicht aus dem Feldnamen."
+                    />
+                    <input
+                      value={selected.placeholder ?? ''}
+                      placeholder="${Patient.nachname}"
+                      onChange={(e) =>
+                        onUpdateField(selected.id, { placeholder: e.target.value })
+                      }
                     />
                   </div>
                   <div className="form-row inline">

@@ -21,6 +21,7 @@ import {
   type TextAlign,
 } from '../../shared/types'
 import { applyChrome } from './documentOps'
+import { normalizeFieldsForPdf } from './t2Mapping'
 
 const FONT_MAP: Record<string, StandardFonts> = {
   Helvetica: StandardFonts.Helvetica,
@@ -173,10 +174,11 @@ function readFieldMeta(field: {
   isRequired?: () => boolean
   isReadOnly?: () => boolean
   acroField: { dict: PDFDict }
-}): Pick<FormField, 'required' | 'readOnly' | 'tooltip'> {
+}): Pick<FormField, 'required' | 'readOnly' | 'tooltip' | 'placeholder'> {
   let required = false
   let readOnly = false
   let tooltip = ''
+  let placeholder = ''
   try {
     required = field.isRequired?.() ?? false
   } catch {
@@ -200,7 +202,21 @@ function readFieldMeta(field: {
   } catch {
     tooltip = ''
   }
-  return { required, readOnly, tooltip }
+  if (tooltip.startsWith('${') && tooltip.endsWith('}')) {
+    placeholder = tooltip
+    tooltip = ''
+  }
+  return { required, readOnly, tooltip, placeholder }
+}
+
+function applyUserString(dict: PDFDict, field: FormField): void {
+  const tu = field.placeholder?.trim() || field.tooltip
+  if (!tu) return
+  try {
+    dict.set(PDFName.of('TU'), PDFString.of(tu))
+  } catch {
+    /* ignore */
+  }
 }
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
@@ -642,7 +658,9 @@ export async function writeDocument(
   const radios = new Map<string, FormField[]>()
   const others: FormField[] = []
   const seenNames = new Set<string>()
-  const ordered = [...fields].sort((a, b) => a.tabOrder - b.tabOrder || a.name.localeCompare(b.name))
+  const ordered = normalizeFieldsForPdf(fields).sort(
+    (a, b) => a.tabOrder - b.tabOrder || a.name.localeCompare(b.name),
+  )
 
   for (const f of ordered) {
     if (f.type === 'radio') {
@@ -688,13 +706,7 @@ export async function writeDocument(
       } catch {
         /* ignore */
       }
-      if (f.tooltip) {
-        try {
-          tf.acroField.dict.set(PDFName.of('TU'), PDFString.of(f.tooltip))
-        } catch {
-          /* ignore */
-        }
-      }
+      applyUserString(tf.acroField.dict, f)
       if (f.value) {
         try {
           tf.setText(f.value)
@@ -713,7 +725,8 @@ export async function writeDocument(
       }
     } else if (f.type === 'dropdown') {
       const dd = form.createDropdown(f.name)
-      if (f.options.length) dd.setOptions(f.options)
+      const options = f.options.map((s) => s.trim()).filter(Boolean)
+      if (options.length) dd.setOptions(options)
       if (f.readOnly) dd.enableReadOnly()
       if (f.required) dd.enableRequired()
       dd.addToPage(page, {
@@ -726,12 +739,13 @@ export async function writeDocument(
         font,
       })
       makeWidgetTransparent(dd.acroField)
+      applyUserString(dd.acroField.dict, f)
       try {
         dd.setFontSize(f.fontSize)
       } catch {
         /* ignore */
       }
-      if (f.value && f.options.includes(f.value)) {
+      if (f.value && options.includes(f.value)) {
         try {
           dd.select(f.value)
         } catch {
@@ -740,7 +754,8 @@ export async function writeDocument(
       }
     } else if (f.type === 'listbox') {
       const ol = form.createOptionList(f.name)
-      if (f.options.length) ol.setOptions(f.options)
+      const options = f.options.map((s) => s.trim()).filter(Boolean)
+      if (options.length) ol.setOptions(options)
       if (f.readOnly) ol.enableReadOnly()
       if (f.required) ol.enableRequired()
       ol.addToPage(page, {
@@ -753,7 +768,8 @@ export async function writeDocument(
         font,
       })
       makeWidgetTransparent(ol.acroField)
-      if (f.value && f.options.includes(f.value)) {
+      applyUserString(ol.acroField.dict, f)
+      if (f.value && options.includes(f.value)) {
         try {
           ol.select(f.value)
         } catch {

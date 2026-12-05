@@ -46,6 +46,7 @@ export function buildAppMenu(win: BrowserWindow | null): void {
         { label: 'Seiten extrahieren…', click: () => send('extract-pages') },
         { label: 'Formular flatten…', click: () => send('flatten') },
         { type: 'separator' },
+        { label: 'T2med-Zuordnung speichern…', click: () => send('export-t2-meta') },
         { label: 'Felder → JSON…', click: () => send('export-fields-json') },
         { label: 'Felder → CSV…', click: () => send('export-fields-csv') },
         { label: 'Felder → FDF…', click: () => send('export-fdf') },

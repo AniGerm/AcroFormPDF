@@ -153,6 +153,17 @@ function registerIpc(): void {
     },
   )
 
+  ipcMain.handle('write-beside-pdf', async (_e, pdfPath: string, content: string) => {
+    if (typeof pdfPath !== 'string' || !pdfPath.toLowerCase().endsWith('.pdf')) {
+      throw new Error('Ungültiger PDF-Pfad')
+    }
+    if (typeof content !== 'string') throw new Error('Ungültige Zuordnung')
+    const resolved = path.resolve(pdfPath)
+    const metaPath = resolved.replace(/\.pdf$/i, '.meta.json')
+    fs.writeFileSync(metaPath, content, 'utf8')
+    return metaPath
+  })
+
   ipcMain.handle('save-pdf', async (_e, filePath: string, data: ArrayBuffer) => {
     if (typeof filePath !== 'string' || !filePath.toLowerCase().endsWith('.pdf')) {
       throw new Error('Ungültiger PDF-Pfad')

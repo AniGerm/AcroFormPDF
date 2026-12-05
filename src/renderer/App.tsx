@@ -8,6 +8,7 @@ import DocTabs from './components/DocTabs'
 import NavPanel from './components/NavPanel'
 import ShortcutsModal from './components/ShortcutsModal'
 import { extractFields, evaluateCalculations, getPageSizes, writeDocument } from './lib/formIo'
+import { normalizeFieldsForPdf, t2MetaDocument, t2MetaJson } from './lib/t2Mapping'
 import {
   applyValuesToFields,
   fieldsToFdf,
@@ -195,7 +196,17 @@ export default function App() {
       setBusy(true)
       setError(null)
       try {
-        const buffer = await buildBytes(active)
+        const fields = normalizeFieldsForPdf(active.fields)
+        const written = await writeDocument(
+          active.data.slice(0),
+          fields,
+          active.annotations,
+          active.meta,
+        )
+        const buffer = written.buffer.slice(
+          written.byteOffset,
+          written.byteOffset + written.byteLength,
+        ) as ArrayBuffer
         let path = active.path
         if (saveAs || !path) {
           path = await window.acroform.savePdfDialog(active.name || 'formular.pdf', buffer)
@@ -203,6 +214,13 @@ export default function App() {
           path = await window.acroform.savePdf(path, buffer)
         }
         if (!path) return
+        if (t2MetaDocument(fields).platzhalterzuordnungen.length > 0) {
+          try {
+            await window.acroform.writeBesidePdf(path, t2MetaJson(fields))
+          } catch (metaErr) {
+            console.warn('T2med-Zuordnung konnte nicht geschrieben werden:', metaErr)
+          }
+        }
         const fresh = buffer.slice(0)
         const sizes = await getPageSizes(fresh)
         // Keep in-memory fields (same IDs) so selection/editing still works after save.
@@ -216,7 +234,7 @@ export default function App() {
                   name: fileTitle(path),
                   data: fresh,
                   pageSizes: sizes,
-                  fields: t.fields,
+                  fields,
                   annotations: [],
                   // Chrome (header/footer/watermark) is baked into bytes — clear to avoid stacking.
                   meta: { ...DEFAULT_DOC_META },
@@ -232,7 +250,7 @@ export default function App() {
         setBusy(false)
       }
     },
-    [active, buildBytes],
+    [active],
   )
 
   const replaceActiveBytes = useCallback(
@@ -367,6 +385,13 @@ export default function App() {
           if (!active) break
           await window.acroform.emailPdf(active.path, await buildBytes(active))
           break
+        case 'export-t2-meta': {
+          if (!active) break
+          const fields = normalizeFieldsForPdf(active.fields)
+          const suggested = `${active.name.replace(/\.pdf$/i, '')}.meta.json`
+          await window.acroform.exportTextDialog(suggested, t2MetaJson(fields), 'json')
+          break
+        }
         case 'export-fields-json':
           if (!active) break
           await window.acroform.exportTextDialog(

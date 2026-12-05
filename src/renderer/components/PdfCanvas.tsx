@@ -3,6 +3,7 @@ import * as pdfjs from 'pdfjs-dist'
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { pdfRectToScreen, screenRectToPdf } from '../lib/coords'
 import { snapFieldPlacement, type SnapGuide } from '../lib/fieldSnap'
+import { normalizeFieldsForPdf } from '../lib/t2Mapping'
 import type {
   Annotation,
   AnnotationType,
@@ -462,17 +463,21 @@ export default function PdfCanvas({
         pageIndex,
       ).rect
       const names = fieldsRef.current.map((f) => f.name)
-      const name = names.includes(fav.name) ? defaultFieldName(fav.type, names) : fav.name
-      const next: FormField = {
+      const draft: FormField = {
         ...DEFAULT_FIELD,
         ...fav,
         id: createFieldId(),
-        name,
+        name: fav.name,
+        placeholder: fav.placeholder || '',
         pageIndex,
         rect,
         value: '',
         checked: false,
         tabOrder: fieldsRef.current.length + 1,
+      }
+      const next = normalizeFieldsForPdf([draft], names)[0] ?? draft
+      if (names.includes(next.name)) {
+        next.name = defaultFieldName(fav.type, names)
       }
       commitFields([...fieldsRef.current, next])
       onSelect([next.id])

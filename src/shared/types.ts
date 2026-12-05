@@ -55,6 +55,8 @@ export interface FormField {
   required: boolean
   readOnly: boolean
   tooltip: string
+  /** T2med placeholder, e.g. `${Patient.nachname}`. Not the PDF field name. */
+  placeholder?: string
   format: FieldFormat
   tabOrder: number
   buttonLabel: string
@@ -91,6 +93,7 @@ export interface FavoriteField {
   exportValue: string
   required?: boolean
   tooltip?: string
+  placeholder?: string
   format?: FieldFormat
   label?: string
 }
@@ -140,6 +143,7 @@ export const DEFAULT_FIELD: Omit<FormField, 'id' | 'name' | 'pageIndex' | 'rect'
   required: false,
   readOnly: false,
   tooltip: '',
+  placeholder: '',
   format: 'none',
   tabOrder: 0,
   buttonLabel: 'OK',
@@ -219,6 +223,7 @@ export type MenuAction =
   | 'delete-selected'
   | 'shortcuts'
   | 'open-fill-demo'
+  | 'export-t2-meta'
   | 'toggle-dark'
   | 'toggle-snap'
   | 'toggle-nav'
