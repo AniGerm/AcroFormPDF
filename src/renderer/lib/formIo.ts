@@ -4,6 +4,13 @@ import {
   PDFString,
   PDFArray,
   PDFDict,
+  PDFTextField,
+  PDFDropdown,
+  PDFOptionList,
+  PDFCheckBox,
+  PDFRadioGroup,
+  PDFButton,
+  PDFSignature,
   StandardFonts,
   rgb,
   degrees,
@@ -392,13 +399,13 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
       const widgets = acro.getWidgets()
       const dict = acro.dict
       const calc = readCalculate(dict)
-      const ctor = field.constructor.name
       tab += 1
 
-      if (ctor === 'PDFTextField') {
+      // Production minify mangles class names — never use constructor.name for type checks.
+      if (field instanceof PDFTextField) {
       if (seen.has(name)) continue
       seen.add(name)
-      const tf = field as ReturnType<typeof form.getTextField>
+      const tf = field
       let value = ''
       try {
         value = tf.getText() ?? ''
@@ -431,10 +438,10 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           calculateScript: calc.calculateScript,
         }),
       )
-    } else if (ctor === 'PDFDropdown') {
+    } else if (field instanceof PDFDropdown) {
       if (seen.has(name)) continue
       seen.add(name)
-      const dd = field as ReturnType<typeof form.getDropdown>
+      const dd = field
       let value = ''
       try {
         value = dd.getSelected()?.[0] ?? ''
@@ -458,10 +465,10 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           ...readFieldMeta(dd),
         }),
       )
-    } else if (ctor === 'PDFOptionList') {
+    } else if (field instanceof PDFOptionList) {
       if (seen.has(name)) continue
       seen.add(name)
-      const ol = field as ReturnType<typeof form.getOptionList>
+      const ol = field
       let value = ''
       try {
         value = ol.getSelected()?.[0] ?? ''
@@ -485,10 +492,10 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           ...readFieldMeta(ol),
         }),
       )
-    } else if (ctor === 'PDFCheckBox') {
+    } else if (field instanceof PDFCheckBox) {
       if (seen.has(name)) continue
       seen.add(name)
-      const cb = field as ReturnType<typeof form.getCheckBox>
+      const cb = field
       let checked = false
       try {
         checked = cb.isChecked()
@@ -511,8 +518,8 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           ...readFieldMeta(cb),
         }),
       )
-    } else if (ctor === 'PDFRadioGroup') {
-      const rg = field as ReturnType<typeof form.getRadioGroup>
+    } else if (field instanceof PDFRadioGroup) {
+      const rg = field
       const options = rg.getOptions()
       let selected = ''
       try {
@@ -538,7 +545,7 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           }),
         )
       })
-    } else if (ctor === 'PDFButton') {
+    } else if (field instanceof PDFButton) {
       if (seen.has(name)) continue
       seen.add(name)
       const w = widgets[0]
@@ -556,7 +563,7 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           tabOrder: tab,
         }),
       )
-    } else if (ctor === 'PDFSignature') {
+    } else if (field instanceof PDFSignature) {
       if (seen.has(name)) continue
       seen.add(name)
       const w = widgets[0]
