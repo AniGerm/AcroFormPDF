@@ -60,22 +60,38 @@ describe('T2med Feldnamen', () => {
     expect(again.find((f) => f.name === 'Nachname')?.placeholder).toBe('${Patient.nachname}')
 
     const meta = t2MetaDocument(prepared)
-    expect(meta.Platzhalterzuordnungen).toEqual([
+    expect(meta.mapping).toEqual([
       {
-        Feldname: 'Nachname',
-        AlternativeBezeichnung: 'Nachname',
-        Platzhalterzuordnung: '${Patient.nachname}',
+        feldname: 'Nachname',
+        platzhalter: '${Patient.nachname}',
+        alternativbezeichnung: '',
       },
       {
-        Feldname: 'Geschlecht',
-        AlternativeBezeichnung: 'Geschlecht',
-        Platzhalterzuordnung: '${Patient.geschlecht}',
+        feldname: 'Geschlecht',
+        platzhalter: '${Patient.geschlecht}',
+        alternativbezeichnung: '',
       },
     ])
-    expect(t2MetaPathForPdf('/tmp/Formular.pdf')).toBe('/tmp/Formular.meta.json')
+    expect(t2MetaPathForPdf('/tmp/Formular.pdf')).toBe('/tmp/Formular_meta.json')
     expect(t2MetaPathForPdf('/tmp/Formular.pdf', '.json')).toBe('/tmp/Formular.json')
-    expect(t2MetaSuggestedName('Formular.pdf')).toBe('Formular.meta.json')
-    expect(ensureMetaJsonPath('/tmp/x.json')).toBe('/tmp/x.meta.json')
+    expect(t2MetaSuggestedName('Formular.pdf')).toBe('Formular_meta.json')
+    expect(ensureMetaJsonPath('/tmp/x.json')).toBe('/tmp/x_meta.json')
     expect(ensureMetaJsonPath('/tmp/x.json', '.json')).toBe('/tmp/x.json')
+  })
+})
+
+describe('T2med Barthelindex ZIP Referenz', () => {
+  it('entspricht Hersteller-Export schema', async () => {
+    const { existsSync, readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const metaPath = resolve(__dirname, '../../../T2testdata/Barthelindex_meta.json')
+    if (!existsSync(metaPath)) return
+    const parsed = JSON.parse(readFileSync(metaPath, 'utf8')) as {
+      mapping: { feldname: string; platzhalter: string; alternativbezeichnung: string }[]
+    }
+    expect(Array.isArray(parsed.mapping)).toBe(true)
+    expect(parsed.mapping[0]).toHaveProperty('feldname')
+    expect(parsed.mapping[0]).toHaveProperty('platzhalter')
+    expect(parsed.mapping[0]).toHaveProperty('alternativbezeichnung')
   })
 })

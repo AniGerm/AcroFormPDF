@@ -71,26 +71,32 @@ export function normalizeFieldsForPdf(
   })
 }
 
-/** Matches T2med „Platzhalterzuordnung“ columns (PascalCase for .NET). */
+/**
+ * Exact shape from T2med export ZIP (`Barthelindex_meta.json`):
+ * `{ "mapping": [{ "feldname", "platzhalter", "alternativbezeichnung" }] }`
+ */
 export interface T2PlaceholderMapping {
-  Feldname: string
-  AlternativeBezeichnung: string
-  Platzhalterzuordnung: string
+  feldname: string
+  platzhalter: string
+  alternativbezeichnung: string
 }
 
 export interface T2MetaDocument {
-  Platzhalterzuordnungen: T2PlaceholderMapping[]
+  mapping: T2PlaceholderMapping[]
 }
 
-/** Official T2med docs: file named „…meta.json“ (dialog filters often hide plain *.json). */
-const DEFAULT_SUFFIX = '.meta.json'
+/**
+ * T2med ZIP export uses `Name_meta.json` next to `Name.pdf`
+ * (underscore, not `Name.meta.json`).
+ */
+const DEFAULT_SUFFIX = '_meta.json'
 
-/** Normalize user setting to a dotted suffix like `.json` or `.Meta.JSON`. */
+/** Normalize user setting; default matches official T2med export. */
 export function normalizeMetaSuffix(raw: string | undefined | null): string {
   const t = (raw ?? DEFAULT_SUFFIX).trim()
   if (!t) return DEFAULT_SUFFIX
-  const withDot = t.startsWith('.') ? t : `.${t}`
-  return withDot
+  if (t.startsWith('.') || t.startsWith('_')) return t
+  return `.${t}`
 }
 
 export function t2MetaPathForPdf(pdfPath: string, suffix?: string): string {
@@ -102,6 +108,7 @@ export function t2MetaSuggestedName(pdfName: string, suffix?: string): string {
   const s = normalizeMetaSuffix(suffix)
   const base = pdfName
     .replace(/\.pdf$/i, '')
+    .replace(/_meta\.json$/i, '')
     .replace(/\.Meta\.JSON$/i, '')
     .replace(/\.meta\.json$/i, '')
     .replace(/\.json$/i, '')
@@ -114,6 +121,7 @@ export function ensureMetaJsonPath(filePath: string, suffix?: string): string {
   if (new RegExp(`${escapeReg(s)}$`, 'i').test(filePath)) {
     return filePath.replace(new RegExp(`${escapeReg(s)}$`, 'i'), s)
   }
+  if (/_meta\.json$/i.test(filePath)) return filePath.replace(/_meta\.json$/i, s)
   if (/\.Meta\.JSON$/i.test(filePath)) return filePath.replace(/\.Meta\.JSON$/i, s)
   if (/\.meta\.json$/i.test(filePath)) return filePath.replace(/\.meta\.json$/i, s)
   if (/\.json$/i.test(filePath)) return filePath.replace(/\.json$/i, s)
@@ -124,7 +132,7 @@ function escapeReg(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** Sidecar T2med imports under Vorlagenzusatzdaten. */
+/** Sidecar matching T2med `*_meta.json` export. */
 export function t2MetaDocument(fields: FormField[]): T2MetaDocument {
   const rows: T2PlaceholderMapping[] = []
   const seenRadio = new Set<string>()
@@ -136,22 +144,22 @@ export function t2MetaDocument(fields: FormField[]): T2MetaDocument {
       if (seenRadio.has(key)) continue
       seenRadio.add(key)
       rows.push({
-        Feldname: key,
-        AlternativeBezeichnung: f.tooltip || toKlarname(placeholder),
-        Platzhalterzuordnung: placeholder,
+        feldname: key,
+        platzhalter: placeholder,
+        alternativbezeichnung: f.tooltip && f.tooltip !== toKlarname(placeholder) ? f.tooltip : '',
       })
       continue
     }
     rows.push({
-      Feldname: f.name,
-      AlternativeBezeichnung: f.tooltip || toKlarname(placeholder),
-      Platzhalterzuordnung: placeholder,
+      feldname: f.name,
+      platzhalter: placeholder,
+      alternativbezeichnung: f.tooltip && f.tooltip !== toKlarname(placeholder) ? f.tooltip : '',
     })
   }
-  return { Platzhalterzuordnungen: rows }
+  return { mapping: rows }
 }
 
-/** UTF-8 with BOM — Windows/.NET file pickers often expect it. */
+/** Compact UTF-8 JSON like T2med export (no BOM). */
 export function t2MetaJson(fields: FormField[]): string {
-  return `\uFEFF${JSON.stringify(t2MetaDocument(fields), null, 2)}\n`
+  return `${JSON.stringify(t2MetaDocument(fields))}\n`
 }

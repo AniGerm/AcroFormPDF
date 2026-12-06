@@ -219,12 +219,12 @@ export default function App() {
           path = await window.acroform.savePdf(path, buffer)
         }
         if (!path) return
-        if (t2MetaDocument(fields).Platzhalterzuordnungen.length > 0) {
+        if (t2MetaDocument(fields).mapping.length > 0) {
           try {
             await window.acroform.writeBesidePdf(
               path,
               t2MetaJson(fields),
-              settings.t2MetaSuffix || '.meta.json',
+              settings.t2MetaSuffix || '_meta.json',
             )
           } catch (metaErr) {
             console.warn('T2med-Zuordnung konnte nicht geschrieben werden:', metaErr)
@@ -397,7 +397,7 @@ export default function App() {
         case 'export-t2-meta': {
           if (!active) break
           const fields = normalizeFieldsForPdf(active.fields)
-          const suffix = settings.t2MetaSuffix || '.meta.json'
+          const suffix = settings.t2MetaSuffix || '_meta.json'
           await window.acroform.exportT2MetaDialog(
             t2MetaSuggestedName(active.name, suffix),
             t2MetaJson(fields),

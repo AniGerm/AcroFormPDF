@@ -16,7 +16,7 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
   const [snap, setSnap] = useState(settings.snapToGrid)
   const [grid, setGrid] = useState(settings.gridSize)
   const [author, setAuthor] = useState(settings.authorName)
-  const [t2MetaSuffix, setT2MetaSuffix] = useState(settings.t2MetaSuffix || '.meta.json')
+  const [t2MetaSuffix, setT2MetaSuffix] = useState(settings.t2MetaSuffix || '_meta.json')
   const [version, setVersion] = useState('')
   const [update, setUpdate] = useState<UpdateStatus | null>(null)
   const [busy, setBusy] = useState(false)
@@ -30,7 +30,7 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
     setSnap(settings.snapToGrid)
     setGrid(settings.gridSize)
     setAuthor(settings.authorName)
-    setT2MetaSuffix(settings.t2MetaSuffix || '.json')
+    setT2MetaSuffix(settings.t2MetaSuffix || '_meta.json')
     setError(null)
     void (async () => {
       setVersion(await window.acroform.getVersion())
@@ -41,7 +41,7 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
   if (!open) return null
 
   async function persist() {
-    const suffixRaw = t2MetaSuffix.trim() || '.meta.json'
+    const suffixRaw = t2MetaSuffix.trim() || '_meta.json'
     await onSave({
       githubRepo: repo.trim(),
       checkUpdatesOnStart: checkOnStart,
@@ -49,7 +49,8 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
       snapToGrid: snap,
       gridSize: grid,
       authorName: author,
-      t2MetaSuffix: suffixRaw.startsWith('.') ? suffixRaw : `.${suffixRaw}`,
+      t2MetaSuffix:
+        suffixRaw.startsWith('.') || suffixRaw.startsWith('_') ? suffixRaw : `.${suffixRaw}`,
     })
   }
 
@@ -157,19 +158,20 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
             <FieldHelpLabel
               htmlFor="t2-suffix"
               label="T2med-Zuordnungsdatei (Endung)"
-              help="Dateiendung der Sidecar-Datei neben dem PDF. T2med-Hilfe verlangt „…meta.json“; der Dialog „Zusatzdaten laden“ filtert oft genau darauf (reine .json-Dateien erscheinen dann nicht)."
+              help="Anhang an den PDF-Namen. T2med-Export nutzt Formular_meta.json (Unterstrich). Der Dialog „Zusatzdaten“ filtert typischerweise auf *_meta.json."
             />
             <input
               id="t2-suffix"
               value={t2MetaSuffix}
-              placeholder=".meta.json"
+              placeholder="_meta.json"
               onChange={(e) => setT2MetaSuffix(e.target.value)}
             />
             <p className="muted-hint">
               Beispiel: Formular.pdf → Formular
-              {(t2MetaSuffix.trim() || '.meta.json').startsWith('.')
-                ? t2MetaSuffix.trim() || '.meta.json'
-                : `.${t2MetaSuffix.trim()}`}
+              {(() => {
+                const s = t2MetaSuffix.trim() || '_meta.json'
+                return s.startsWith('.') || s.startsWith('_') ? s : `.${s}`
+              })()}
             </p>
           </div>
         </div>

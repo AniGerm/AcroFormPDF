@@ -212,7 +212,7 @@ export default function Sidebar(props: Props) {
                   <div className="form-row">
                     <FieldHelpLabel
                       label="Platzhalter"
-                      help="T2med-Platzhalter für die Sidecar-Datei neben dem PDF (Endung in den Einstellungen, Standard .json), z. B. ${Patient.nachname}."
+                      help="T2med-Platzhalter für Formular_meta.json neben dem PDF, z. B. ${Patient.nachname}. Format wie im T2med-ZIP-Export."
                     />
                     <input
                       value={selected.placeholder ?? ''}

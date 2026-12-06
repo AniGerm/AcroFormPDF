@@ -129,7 +129,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   gridSize: 8,
   authorName: '',
   fitMode: 'custom',
-  t2MetaSuffix: '.meta.json',
+  t2MetaSuffix: '_meta.json',
 }
 
 export const DEFAULT_FIELD: Omit<FormField, 'id' | 'name' | 'pageIndex' | 'rect'> = {

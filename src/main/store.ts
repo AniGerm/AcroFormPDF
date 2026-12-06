@@ -31,9 +31,13 @@ function writeJson(file: string, data: unknown): void {
 
 export function loadSettings(): AppSettings {
   const settings = readJson(userDataPath(SETTINGS_FILE), { ...DEFAULT_SETTINGS })
-  // 0.4.4 briefly defaulted to ".json"; T2med's Zusatzdaten dialog filters for *meta.json.
-  if (settings.t2MetaSuffix === '.json') {
-    settings.t2MetaSuffix = '.meta.json'
+  // Older builds used ".json" / ".meta.json"; T2med export uses "Name_meta.json".
+  if (
+    settings.t2MetaSuffix === '.json' ||
+    settings.t2MetaSuffix === '.meta.json' ||
+    settings.t2MetaSuffix === '.Meta.JSON'
+  ) {
+    settings.t2MetaSuffix = '_meta.json'
   }
   if (!settings.t2MetaSuffix) settings.t2MetaSuffix = DEFAULT_SETTINGS.t2MetaSuffix
   return settings
