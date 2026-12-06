@@ -241,23 +241,25 @@ export default function PdfCanvas({
           isEvalSupported: false,
         } as Parameters<typeof pdfjs.getDocument>[0]).promise
         if (cancelled) return
+        lineGridsRef.current = []
         setPageCount(pdf.numPages)
-        const grids: PageLineGrid[] = []
+        // Wait for React to mount <canvas> nodes (Nautilus/cold open used to paint white).
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        })
+        if (cancelled) return
+
         for (let i = 1; i <= pdf.numPages; i++) {
           const page = await pdf.getPage(i)
           if (cancelled) return
-          const baseViewport = page.getViewport({ scale: 1 })
-          try {
-            const opList = await page.getOperatorList()
-            grids[i - 1] = extractLineGrid(opList.fnArray, opList.argsArray, pdfjs.OPS, {
-              width: baseViewport.width,
-              height: baseViewport.height,
-            })
-          } catch {
-            grids[i - 1] = { xs: [], ys: [] }
-          }
           const viewport = page.getViewport({ scale: zoom })
-          const canvas = canvasRefs.current[i - 1]
+          let canvas = canvasRefs.current[i - 1]
+          // One more frame if the page strip was still mounting.
+          if (!canvas) {
+            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+            if (cancelled) return
+            canvas = canvasRefs.current[i - 1]
+          }
           if (!canvas) continue
           const ctx = canvas.getContext('2d')
           if (!ctx) continue
@@ -270,6 +272,23 @@ export default function PdfCanvas({
             viewport,
             annotationMode: pdfjs.AnnotationMode.DISABLE,
           }).promise
+        }
+
+        // Table-line grid after first paint — must not block page rendering.
+        const grids: PageLineGrid[] = []
+        for (let i = 1; i <= pdf.numPages; i++) {
+          if (cancelled) return
+          try {
+            const page = await pdf.getPage(i)
+            const baseViewport = page.getViewport({ scale: 1 })
+            const opList = await page.getOperatorList()
+            grids[i - 1] = extractLineGrid(opList.fnArray, opList.argsArray, pdfjs.OPS, {
+              width: baseViewport.width,
+              height: baseViewport.height,
+            })
+          } catch {
+            grids[i - 1] = { xs: [], ys: [] }
+          }
         }
         if (!cancelled) lineGridsRef.current = grids
       } catch (err) {
@@ -339,7 +358,14 @@ export default function PdfCanvas({
   const placeInCell = useCallback(
     (rect: PdfRect, pageIndex: number, excludeIds: string[] = []) => {
       const grid = lineGridsRef.current[pageIndex]
-      const fitted = grid ? fitRectToCell(rect, grid, 1.5) : null
+      const fitted = grid
+        ? fitRectToCell(rect, grid, {
+            inset: 1.5,
+            maxCellWidth: 280,
+            maxCellHeight: 42,
+            maxSizeRatio: 2.2,
+          })
+        : null
       return snap(fitted ?? rect, pageIndex, excludeIds)
     },
     [snap],
@@ -756,14 +782,11 @@ export default function PdfCanvas({
         }
         setDrawPreview(null)
       } else if (d.kind === 'move' || d.kind === 'resize') {
+        // Manual resize/move must keep the user size — never re-fit into a table cell.
         commitFields(
           fieldsRef.current.map((f) => {
             if (!d.ids.includes(f.id)) return f
-            // Resize into a table cell when possible; moves keep edge/grid snap only.
-            const placed =
-              d.kind === 'resize'
-                ? placeInCell(f.rect, d.pageIndex, d.ids)
-                : snap(f.rect, d.pageIndex, d.ids)
+            const placed = snap(f.rect, d.pageIndex, d.ids)
             return { ...f, rect: placed.rect }
           }),
         )

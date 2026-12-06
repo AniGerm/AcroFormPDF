@@ -61,7 +61,7 @@ export interface PdfjsOpsLike {
 
 /**
  * Collect horizontal/vertical ruling lines from a pdf.js operator list.
- * Thin filled rectangles (common in Word/LibreOffice tables) count as lines.
+ * Only thin strokes/rects count as table rules (not filled cell boxes).
  */
 export function extractLineGrid(
   fnArray: number[],
@@ -87,26 +87,34 @@ export function extractLineGrid(
   }
 
   const absorbRect = (r: PdfRect) => {
-    // Skip page-sized boxes (backgrounds).
     if (r.width > pageSize.width * 0.92 && r.height > pageSize.height * 0.92) return
     if (r.width < 0.05 || r.height < 0.05) return
 
-    const thinH = r.height <= lineTol && r.width >= 8
-    const thinV = r.width <= lineTol && r.height >= 8
+    // Thin filled rects = Word/LibreOffice table rules.
+    const thinH = r.height <= lineTol && r.width >= 12
+    const thinV = r.width <= lineTol && r.height >= 12
     if (thinH) {
       addH(r.y + r.height / 2)
+      // Endpoints of horizontal rules often mark column boundaries.
+      addV(r.x)
+      addV(r.x + r.width)
       return
     }
     if (thinV) {
       addV(r.x + r.width / 2)
-      return
-    }
-    // Box edges as candidate cell borders (tables drawn as closed rects).
-    if (r.width >= 10 && r.height >= 8 && r.width < pageSize.width * 0.95) {
-      addV(r.x)
-      addV(r.x + r.width)
       addH(r.y)
       addH(r.y + r.height)
+      return
+    }
+    // Compact row/cell fills: only left/right edges (height looks like a table row).
+    if (
+      r.height >= 8 &&
+      r.height <= 36 &&
+      r.width >= 20 &&
+      r.width < pageSize.width * 0.9
+    ) {
+      addV(r.x)
+      addV(r.x + r.width)
     }
   }
 
@@ -156,57 +164,80 @@ export function extractLineGrid(
           ci += 2
           const dx = Math.abs(x2 - penX)
           const dy = Math.abs(y2 - penY)
-          if (dy <= lineTol && dx >= 8) addH((penY + y2) / 2)
-          else if (dx <= lineTol && dy >= 8) addV((penX + x2) / 2)
+          if (dy <= lineTol && dx >= 12) addH((penY + y2) / 2)
+          else if (dx <= lineTol && dy >= 12) addV((penX + x2) / 2)
           penX = x2
           penY = y2
         } else {
-          // Unknown sub-op — bail on this constructPath chunk.
           break
         }
       }
-      continue
     }
   }
 
   return { xs, ys }
 }
 
+export interface FitCellOptions {
+  inset?: number
+  /** Reject cells larger than this (pt). */
+  maxCellWidth?: number
+  maxCellHeight?: number
+  /**
+   * If the drawn rect is already intentional (not a tiny click), only accept a
+   * cell fit when the result stays within this factor of the drawn size.
+   */
+  maxSizeRatio?: number
+}
+
 /**
  * Fit `rect` into the table cell under its center, with a small inset.
- * Returns null if no enclosing cell is found.
+ * Returns null if no sensible enclosing cell is found.
  */
 export function fitRectToCell(
   rect: PdfRect,
   grid: PageLineGrid,
-  inset = 1.5,
+  insetOrOpts: number | FitCellOptions = 1.5,
 ): PdfRect | null {
+  const opts: FitCellOptions =
+    typeof insetOrOpts === 'number' ? { inset: insetOrOpts } : insetOrOpts
+  const inset = opts.inset ?? 1.5
+  const maxCellWidth = opts.maxCellWidth ?? 280
+  const maxCellHeight = opts.maxCellHeight ?? 48
+  const maxSizeRatio = opts.maxSizeRatio ?? 2.2
+
   if (grid.xs.length < 2 || grid.ys.length < 2) return null
-  const cx = rect.x + rect.width / 2
-  const cy = rect.y + rect.height / 2
+  const cx = rect.x + Math.max(rect.width, 1) / 2
+  const cy = rect.y + Math.max(rect.height, 1) / 2
 
   let left = -Infinity
   let right = Infinity
   for (const x of grid.xs) {
-    if (x <= cx && x > left) left = x
-    if (x >= cx && x < right) right = x
+    if (x <= cx + 0.5 && x > left) left = x
+    if (x >= cx - 0.5 && x < right) right = x
   }
   let bottom = -Infinity
   let top = Infinity
   for (const y of grid.ys) {
-    if (y <= cy && y > bottom) bottom = y
-    if (y >= cy && y < top) top = y
+    if (y <= cy + 0.5 && y > bottom) bottom = y
+    if (y >= cy - 0.5 && y < top) top = y
   }
 
-  if (!Number.isFinite(left) || !Number.isFinite(right) || right - left < 6) return null
+  if (!Number.isFinite(left) || !Number.isFinite(right) || right - left < 8) return null
   if (!Number.isFinite(bottom) || !Number.isFinite(top) || top - bottom < 6) return null
-  // Reject huge "cells" (page gutters).
-  if (right - left > 420 || top - bottom > 120) return null
+  if (right - left > maxCellWidth || top - bottom > maxCellHeight) return null
 
   const pad = Math.max(0, inset)
   const x = left + pad
   const y = bottom + pad
   const width = Math.max(4, right - left - pad * 2)
   const height = Math.max(4, top - bottom - pad * 2)
+
+  const drawnTiny = rect.width < 36 || rect.height < 12
+  if (!drawnTiny) {
+    if (width > rect.width * maxSizeRatio || height > rect.height * maxSizeRatio) return null
+    if (width < rect.width / maxSizeRatio || height < rect.height / maxSizeRatio) return null
+  }
+
   return { x, y, width, height }
 }
