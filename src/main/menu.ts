@@ -88,6 +88,7 @@ export function buildAppMenu(win: BrowserWindow | null): void {
         { type: 'separator' },
         { label: 'Kopieren', accelerator: 'CmdOrCtrl+C', click: () => send('copy') },
         { label: 'Einfügen', accelerator: 'CmdOrCtrl+V', click: () => send('paste') },
+        { label: 'Duplizieren', accelerator: 'CmdOrCtrl+D', click: () => send('duplicate') },
         { label: 'Alles auswählen', accelerator: 'CmdOrCtrl+A', click: () => send('select-all') },
         {
           label: 'Auswahl löschen',

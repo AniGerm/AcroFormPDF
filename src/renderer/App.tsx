@@ -789,19 +789,49 @@ export default function App() {
             false,
           )
           break
-        case 'paste':
+        case 'paste': {
           if (!active?.clipboard?.length) break
+          const pastedIds: string[] = []
           patchActive((t) => {
             const names = t.fields.map((f) => f.name)
-            const pasted = t.clipboard!.map((f) => ({
-              ...f,
-              id: createFieldId(),
-              name: defaultPasteName(f.name, names),
-              rect: { ...f.rect, x: f.rect.x + 12, y: f.rect.y - 12 },
-            }))
+            const used = [...names]
+            const pasted = t.clipboard!.map((f) => {
+              const id = createFieldId()
+              pastedIds.push(id)
+              const name = defaultPasteName(f.name, used)
+              used.push(name)
+              return cloneFieldForPaste(f, id, name, 12, -12)
+            })
             return { ...t, fields: [...t.fields, ...pasted], dirty: true }
           })
+          setSelectedIds(pastedIds)
+          setSelectedAnnotationId(null)
           break
+        }
+        case 'duplicate': {
+          if (!active || !selectedIds.length) break
+          const pastedIds: string[] = []
+          patchActive((t) => {
+            const selected = t.fields.filter((f) => selectedIds.includes(f.id))
+            const used = t.fields.map((f) => f.name)
+            const pasted = selected.map((f) => {
+              const id = createFieldId()
+              pastedIds.push(id)
+              const name = defaultPasteName(f.name, used)
+              used.push(name)
+              return cloneFieldForPaste(f, id, name, 12, -12)
+            })
+            return {
+              ...t,
+              clipboard: selected,
+              fields: [...t.fields, ...pasted],
+              dirty: true,
+            }
+          })
+          setSelectedIds(pastedIds)
+          setSelectedAnnotationId(null)
+          break
+        }
         case 'select-all':
           if (!active) break
           setSelectedIds(active.fields.map((f) => f.id))
@@ -1216,6 +1246,8 @@ export default function App() {
                 onPageVisible={setCurrentPage}
                 onDeleteSelected={() => void handleMenu('delete-selected')}
                 onCopySelected={() => void handleMenu('copy')}
+                onPasteSelected={() => void handleMenu('paste')}
+                onDuplicateSelected={() => void handleMenu('duplicate')}
                 onShowFieldProps={() => setSidebarTab('fields')}
                 onShowAnnProps={() => setSidebarTab('marks')}
               />
@@ -1298,4 +1330,28 @@ function defaultPasteName(base: string, existing: string[]): string {
   let n = 2
   while (set.has(`${base}_${n}`)) n += 1
   return `${base}_${n}`
+}
+
+/** New field id/name/offset; keeps size, type and text formatting. */
+function cloneFieldForPaste(
+  f: FormField,
+  id: string,
+  name: string,
+  dx: number,
+  dy: number,
+): FormField {
+  return {
+    ...f,
+    id,
+    name,
+    rect: {
+      ...f.rect,
+      x: f.rect.x + dx,
+      y: f.rect.y + dy,
+    },
+    // Fresh instance — keep formatting, drop filled test content.
+    value: '',
+    richValue: '',
+    checked: false,
+  }
 }

@@ -224,6 +224,7 @@ export type MenuAction =
   | 'redo'
   | 'copy'
   | 'paste'
+  | 'duplicate'
   | 'select-all'
   | 'settings'
   | 'check-updates'

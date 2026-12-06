@@ -10,6 +10,7 @@ import * as pdfjs from 'pdfjs-dist'
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { pdfRectToScreen, screenRectToPdf } from '../lib/coords'
 import { snapFieldPlacement, type SnapGuide } from '../lib/fieldSnap'
+import { extractLineGrid, fitRectToCell, type PageLineGrid } from '../lib/pageGeometry'
 import { normalizeFieldsForPdf } from '../lib/t2Mapping'
 import type {
   Annotation,
@@ -62,6 +63,8 @@ interface Props {
   onPageVisible?: (pageIndex: number) => void
   onDeleteSelected?: () => void
   onCopySelected?: () => void
+  onPasteSelected?: () => void
+  onDuplicateSelected?: () => void
   onShowFieldProps?: () => void
   onShowAnnProps?: () => void
 }
@@ -191,12 +194,15 @@ export default function PdfCanvas({
   onPageVisible,
   onDeleteSelected,
   onCopySelected,
+  onPasteSelected,
+  onDuplicateSelected,
   onShowFieldProps,
   onShowAnnProps,
 }: Props) {
   const [pageCount, setPageCount] = useState(0)
   const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([])
   const pageRefs = useRef<(HTMLDivElement | null)[]>([])
+  const lineGridsRef = useRef<PageLineGrid[]>([])
   const activeHitRef = useRef<HTMLDivElement | null>(null)
   const drag = useRef<DragState | null>(null)
   const [drawPreview, setDrawPreview] = useState<{
@@ -236,9 +242,20 @@ export default function PdfCanvas({
         } as Parameters<typeof pdfjs.getDocument>[0]).promise
         if (cancelled) return
         setPageCount(pdf.numPages)
+        const grids: PageLineGrid[] = []
         for (let i = 1; i <= pdf.numPages; i++) {
           const page = await pdf.getPage(i)
           if (cancelled) return
+          const baseViewport = page.getViewport({ scale: 1 })
+          try {
+            const opList = await page.getOperatorList()
+            grids[i - 1] = extractLineGrid(opList.fnArray, opList.argsArray, pdfjs.OPS, {
+              width: baseViewport.width,
+              height: baseViewport.height,
+            })
+          } catch {
+            grids[i - 1] = { xs: [], ys: [] }
+          }
           const viewport = page.getViewport({ scale: zoom })
           const canvas = canvasRefs.current[i - 1]
           if (!canvas) continue
@@ -254,6 +271,7 @@ export default function PdfCanvas({
             annotationMode: pdfjs.AnnotationMode.DISABLE,
           }).promise
         }
+        if (!cancelled) lineGridsRef.current = grids
       } catch (err) {
         console.warn('PDF-Seite konnte nicht gerendert werden:', err)
       }
@@ -315,6 +333,16 @@ export default function PdfCanvas({
       return result
     },
     [gridSize, snapToGrid],
+  )
+
+  /** Prefer fitting into a detected table cell (with inset), then edge/grid snap. */
+  const placeInCell = useCallback(
+    (rect: PdfRect, pageIndex: number, excludeIds: string[] = []) => {
+      const grid = lineGridsRef.current[pageIndex]
+      const fitted = grid ? fitRectToCell(rect, grid, 1.5) : null
+      return snap(fitted ?? rect, pageIndex, excludeIds)
+    },
+    [snap],
   )
 
   const commitFields = useCallback(
@@ -391,7 +419,7 @@ export default function PdfCanvas({
   ): FormField => {
     const names = fieldsRef.current.map((f) => f.name)
     const name = defaultFieldName(type, names)
-    const placed = snap(rect, pageIndex)
+    const placed = placeInCell(rect, pageIndex)
     setSnapGuides(placed.guides.length ? { pageIndex, guides: placed.guides } : null)
     return {
       ...DEFAULT_FIELD,
@@ -504,7 +532,7 @@ export default function PdfCanvas({
       const small = fav.type === 'checkbox' || fav.type === 'radio'
       const width = small ? 16 : 140
       const height = small ? 16 : fav.multiline ? 48 : 22
-      const rect = snap(
+      const rect = placeInCell(
         screenRectToPdf(
           { left: pt.x, top: pt.y, width: width * zoom, height: height * zoom },
           pageH,
@@ -731,7 +759,11 @@ export default function PdfCanvas({
         commitFields(
           fieldsRef.current.map((f) => {
             if (!d.ids.includes(f.id)) return f
-            const placed = snap(f.rect, d.pageIndex, d.ids)
+            // Resize into a table cell when possible; moves keep edge/grid snap only.
+            const placed =
+              d.kind === 'resize'
+                ? placeInCell(f.rect, d.pageIndex, d.ids)
+                : snap(f.rect, d.pageIndex, d.ids)
             return { ...f, rect: placed.rect }
           }),
         )
@@ -761,6 +793,7 @@ export default function PdfCanvas({
     onSelect,
     onSelectAnnotation,
     pageSizes,
+    placeInCell,
     snap,
     snapToGrid,
     tool,
@@ -1221,6 +1254,26 @@ export default function PdfCanvas({
               }}
             >
               Kopieren
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setCtxMenu(null)
+                onDuplicateSelected?.()
+              }}
+            >
+              Duplizieren
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setCtxMenu(null)
+                onPasteSelected?.()
+              }}
+            >
+              Einfügen
             </button>
             <button
               type="button"
