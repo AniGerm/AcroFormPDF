@@ -45,12 +45,17 @@ export interface FormField {
   rect: PdfRect
   fontSize: number
   fontFamily: string
+  fontBold: boolean
+  fontItalic: boolean
+  fontUnderline: boolean
   align: TextAlign
   multiline: boolean
   options: string[]
   radioGroup: string
   exportValue: string
   value: string
+  /** Optional HTML for mixed formatting in the editor; `value` stays plain for AcroForm/T2med. */
+  richValue?: string
   checked: boolean
   required: boolean
   readOnly: boolean
@@ -86,6 +91,9 @@ export interface FavoriteField {
   type: FieldType
   fontSize: number
   fontFamily: string
+  fontBold?: boolean
+  fontItalic?: boolean
+  fontUnderline?: boolean
   align: TextAlign
   multiline: boolean
   options: string[]
@@ -139,12 +147,16 @@ export const DEFAULT_FIELD: Omit<FormField, 'id' | 'name' | 'pageIndex' | 'rect'
   type: 'text',
   fontSize: 11,
   fontFamily: 'Helvetica',
+  fontBold: false,
+  fontItalic: false,
+  fontUnderline: false,
   align: 'left',
   multiline: false,
   options: [],
   radioGroup: '',
   exportValue: 'Yes',
   value: '',
+  richValue: '',
   checked: false,
   required: false,
   readOnly: false,

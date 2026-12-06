@@ -46,6 +46,7 @@ describe('Word/T2med AcroForm ohne /AP/N', () => {
     expect(fields).toHaveLength(1)
     expect(fields[0]?.name).toBe('Vorname')
     expect(fields[0]?.value).toBe('Max')
+    expect(fields[0]?.fontSize).toBe(10)
   })
 
   it('writeDocument entfernt und schreibt Felder trotz fehlendem /AP/N', async () => {

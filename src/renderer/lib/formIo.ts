@@ -22,6 +22,7 @@ import {
 } from '../../shared/types'
 import { applyChrome } from './documentOps'
 import { normalizeFieldsForPdf } from './t2Mapping'
+import { normalizeTextStyle, resolveStandardFont } from './textStyle'
 
 const FONT_MAP: Record<string, StandardFonts> = {
   Helvetica: StandardFonts.Helvetica,
@@ -170,15 +171,55 @@ function makeWidgetTransparent(acro: {
   }
 }
 
+/** Parse `/DA` like `/Helv 11 Tf 0 g` into editor font flags. */
+function parseDefaultAppearance(da: string): Partial<
+  Pick<FormField, 'fontFamily' | 'fontSize' | 'fontBold' | 'fontItalic'>
+> {
+  const m = /\/([A-Za-z]+)(?:[-_]([A-Za-z]+))?\s+([\d.]+)\s+Tf/.exec(da)
+  if (!m) return {}
+  const base = (m[1] || 'Helv').toLowerCase()
+  const suffix = (m[2] || '').toLowerCase()
+  let fontFamily = 'Helvetica'
+  if (base.startsWith('ti') || base.includes('times')) fontFamily = 'Times'
+  else if (base.startsWith('cour')) fontFamily = 'Courier'
+  const bold = suffix.includes('bold') || base.includes('bold')
+  const italic =
+    suffix.includes('oblique') ||
+    suffix.includes('italic') ||
+    base.includes('oblique') ||
+    base.includes('italic')
+  const fontSize = Number.parseFloat(m[3] || '')
+  return {
+    fontFamily,
+    fontBold: bold,
+    fontItalic: italic,
+    ...(Number.isFinite(fontSize) && fontSize > 0 ? { fontSize } : {}),
+  }
+}
+
 function readFieldMeta(field: {
   isRequired?: () => boolean
   isReadOnly?: () => boolean
   acroField: { dict: PDFDict }
-}): Pick<FormField, 'required' | 'readOnly' | 'tooltip' | 'placeholder'> {
+}): Pick<
+  FormField,
+  | 'required'
+  | 'readOnly'
+  | 'tooltip'
+  | 'placeholder'
+  | 'fontFamily'
+  | 'fontSize'
+  | 'fontBold'
+  | 'fontItalic'
+> {
   let required = false
   let readOnly = false
   let tooltip = ''
   let placeholder = ''
+  let fontFamily = DEFAULT_FIELD.fontFamily
+  let fontSize = DEFAULT_FIELD.fontSize
+  let fontBold = DEFAULT_FIELD.fontBold
+  let fontItalic = DEFAULT_FIELD.fontItalic
   try {
     required = field.isRequired?.() ?? false
   } catch {
@@ -206,7 +247,37 @@ function readFieldMeta(field: {
     placeholder = tooltip
     tooltip = ''
   }
-  return { required, readOnly, tooltip, placeholder }
+  try {
+    const daObj = field.acroField.dict.lookup(PDFName.of('DA'))
+    let da = ''
+    if (daObj instanceof PDFString) da = daObj.decodeText()
+    else if (
+      daObj &&
+      typeof (daObj as unknown as { decodeText?: () => string }).decodeText ===
+        'function'
+    ) {
+      da = (daObj as unknown as { decodeText: () => string }).decodeText()
+    }
+    if (da) {
+      const parsed = parseDefaultAppearance(da)
+      if (parsed.fontFamily) fontFamily = parsed.fontFamily
+      if (parsed.fontSize) fontSize = parsed.fontSize
+      if (parsed.fontBold != null) fontBold = parsed.fontBold
+      if (parsed.fontItalic != null) fontItalic = parsed.fontItalic
+    }
+  } catch {
+    /* ignore */
+  }
+  return {
+    required,
+    readOnly,
+    tooltip,
+    placeholder,
+    fontFamily,
+    fontSize,
+    fontBold,
+    fontItalic,
+  }
 }
 
 function applyUserString(dict: PDFDict, field: FormField): void {
@@ -511,8 +582,17 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
   return fields
 }
 
-async function embedFont(doc: PDFDocument, family: string): Promise<PDFFont> {
-  const std = FONT_MAP[family] ?? StandardFonts.Helvetica
+async function embedFont(
+  doc: PDFDocument,
+  family: string,
+  bold = false,
+  italic = false,
+): Promise<PDFFont> {
+  const style = normalizeTextStyle({ fontFamily: family, fontBold: bold, fontItalic: italic })
+  const std =
+    resolveStandardFont(style) ||
+    FONT_MAP[family] ||
+    StandardFonts.Helvetica
   return doc.embedFont(std)
 }
 
@@ -655,11 +735,12 @@ export async function writeDocument(
 
   const pages = doc.getPages()
   const fontCache = new Map<string, PDFFont>()
-  const getFont = async (family: string) => {
-    const key = family || 'Helvetica'
+  const getFont = async (family: string, bold = false, italic = false) => {
+    const style = normalizeTextStyle({ fontFamily: family, fontBold: bold, fontItalic: italic })
+    const key = `${style.fontFamily}:${style.fontBold ? 'B' : ''}${style.fontItalic ? 'I' : ''}`
     let f = fontCache.get(key)
     if (!f) {
-      f = await embedFont(doc, key)
+      f = await embedFont(doc, style.fontFamily, style.fontBold, style.fontItalic)
       fontCache.set(key, f)
     }
     return f
@@ -696,7 +777,8 @@ export async function writeDocument(
     const page = pages[f.pageIndex]
     if (!page) continue
     const { x, y, width, height } = f.rect
-    const font = await getFont(f.fontFamily)
+    const style = normalizeTextStyle(f)
+    const font = await getFont(style.fontFamily, style.fontBold, style.fontItalic)
 
     if (f.type === 'text') {
       try {
@@ -715,7 +797,7 @@ export async function writeDocument(
         })
         makeWidgetTransparent(tf.acroField)
         try {
-          tf.setFontSize(f.fontSize)
+          tf.setFontSize(style.fontSize)
         } catch {
           /* ignore */
         }
@@ -731,6 +813,15 @@ export async function writeDocument(
           } catch {
             /* ignore */
           }
+        }
+        // Underline is not part of AcroForm /DA — draw a guide line under filled text.
+        if (style.fontUnderline && f.value) {
+          page.drawLine({
+            start: { x: x + 1, y: y + 1.5 },
+            end: { x: x + width - 1, y: y + 1.5 },
+            thickness: 0.8,
+            color: rgb(0.1, 0.1, 0.12),
+          })
         }
         if (f.calculateOp && f.calculateFrom.length > 0) {
           setCalculateAction(doc, tf.acroField.dict, f.calculateOp, f.calculateFrom)
@@ -762,7 +853,7 @@ export async function writeDocument(
       makeWidgetTransparent(dd.acroField)
       applyUserString(dd.acroField.dict, f)
       try {
-        dd.setFontSize(f.fontSize)
+        dd.setFontSize(style.fontSize)
       } catch {
         /* ignore */
       }

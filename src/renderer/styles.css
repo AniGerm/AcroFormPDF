@@ -599,6 +599,72 @@ html[data-theme='dark'] .help-label-tip {
   padding: 1px 2px;
 }
 
+.rich-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rich-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.rich-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.05);
+  font-size: 13px;
+}
+
+.rich-btn:hover {
+  background: rgba(0, 0, 0, 0.09);
+}
+
+.rich-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.rich-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.rich-size input {
+  width: 56px;
+  height: 28px;
+}
+
+.rich-surface {
+  min-height: 34px;
+  max-height: 160px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  line-height: 1.35;
+  outline: none;
+}
+
+.rich-surface.multiline {
+  min-height: 72px;
+}
+
+.rich-surface:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
 .field-label.value-only {
   font-weight: 500;
   background: #fff;
@@ -699,7 +765,11 @@ html[data-theme='dark'] .field-label.hint {
   background: #fff;
   color: #1d1d1f;
   padding: 2px 4px;
-  font-size: 11px;
+  font-size: inherit;
+  font-family: inherit;
+  font-weight: inherit;
+  font-style: inherit;
+  text-decoration: inherit;
   resize: none;
   user-select: text;
   border-radius: 2px;

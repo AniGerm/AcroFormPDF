@@ -9,12 +9,14 @@ import type {
 } from '../../shared/types'
 import { createFieldId } from '../../shared/types'
 import FieldHelpLabel from './FieldHelpLabel'
+import RichValueEditor from './RichValueEditor'
 import {
   catalogDisplayName,
   catalogEntryToFavorite,
   filterCatalog,
   groupCatalog,
 } from '../lib/t2Catalog'
+import { cssFontFamily, normalizeTextStyle } from '../lib/textStyle'
 
 type Tab = 'fields' | 'marks' | 'favorites' | 'doc'
 
@@ -40,14 +42,7 @@ interface Props {
   onImportFavorites: () => void
 }
 
-const FONTS = [
-  'Helvetica',
-  'Helvetica-Bold',
-  'Times',
-  'Times-Bold',
-  'Courier',
-  'Courier-Bold',
-]
+const FONTS = ['Helvetica', 'Times', 'Courier']
 const OPS: CalculateOp[] = ['SUM', 'AVG', 'PRD', 'MIN', 'MAX', 'SUB']
 const TYPE_LABEL: Record<string, string> = {
   text: 'Textfeld',
@@ -108,6 +103,9 @@ export default function Sidebar(props: Props) {
       type: selected.type,
       fontSize: selected.fontSize,
       fontFamily: selected.fontFamily,
+      fontBold: selected.fontBold,
+      fontItalic: selected.fontItalic,
+      fontUnderline: selected.fontUnderline,
       align: selected.align,
       multiline: selected.multiline,
       options: [...selected.options],
@@ -305,14 +303,31 @@ export default function Sidebar(props: Props) {
                       <div className="form-row">
                         <FieldHelpLabel
                           label="Inhalt / Testwert"
-                          help="Aktueller Feldwert zum Testen. Wird mit dem PDF gespeichert."
+                          help="Feldwert zum Testen. Markierten Text kannst du wie in Word formatieren; ohne Markierung gilt die Formatierung für den ganzen Inhalt. Im PDF/T2med bleibt der Klartext erhalten."
                         />
                         {selected.type === 'text' ? (
-                          <textarea
+                          <RichValueEditor
                             value={selected.value}
-                            onChange={(e) =>
-                              onUpdateField(selected.id, { value: e.target.value })
+                            richValue={selected.richValue}
+                            fontSize={selected.fontSize}
+                            fontFamily={cssFontFamily(selected.fontFamily)}
+                            fontBold={!!selected.fontBold}
+                            fontItalic={!!selected.fontItalic}
+                            fontUnderline={!!selected.fontUnderline}
+                            multiline={selected.multiline}
+                            onChange={(plain, richHtml) =>
+                              onUpdateField(selected.id, { value: plain, richValue: richHtml })
                             }
+                            onStyleChange={(patch) => {
+                              const next = normalizeTextStyle({ ...selected, ...patch })
+                              onUpdateField(selected.id, {
+                                fontSize: next.fontSize,
+                                fontFamily: next.fontFamily,
+                                fontBold: next.fontBold,
+                                fontItalic: next.fontItalic,
+                                fontUnderline: next.fontUnderline,
+                              })
+                            }}
                           />
                         ) : (
                           <select
@@ -334,12 +349,14 @@ export default function Sidebar(props: Props) {
                         <div>
                           <FieldHelpLabel
                             label="Schrift"
-                            help="Standard-PDF-Schrift für den Feldinhalt (Helvetica, Times, Courier)."
+                            help="PDF-Basisschrift. Fett/Kursiv über die Formatleiste am Inhalt."
                           />
                           <select
-                            value={selected.fontFamily}
+                            value={normalizeTextStyle(selected).fontFamily}
                             onChange={(e) =>
-                              onUpdateField(selected.id, { fontFamily: e.target.value })
+                              onUpdateField(selected.id, {
+                                fontFamily: e.target.value,
+                              })
                             }
                           >
                             {FONTS.map((f) => (
@@ -349,21 +366,23 @@ export default function Sidebar(props: Props) {
                             ))}
                           </select>
                         </div>
-                        <div>
-                          <FieldHelpLabel
-                            label="Größe"
-                            help="Schriftgröße in Punkt (pt) innerhalb des Feldes."
-                          />
-                          <input
-                            type="number"
-                            value={selected.fontSize}
-                            onChange={(e) =>
-                              onUpdateField(selected.id, {
-                                fontSize: Number(e.target.value) || 11,
-                              })
-                            }
-                          />
-                        </div>
+                        {selected.type !== 'text' && (
+                          <div>
+                            <FieldHelpLabel
+                              label="Größe"
+                              help="Schriftgröße in Punkt (pt) innerhalb des Feldes."
+                            />
+                            <input
+                              type="number"
+                              value={selected.fontSize}
+                              onChange={(e) =>
+                                onUpdateField(selected.id, {
+                                  fontSize: Number(e.target.value) || 11,
+                                })
+                              }
+                            />
+                          </div>
+                        )}
                       </div>
                       {selected.type === 'text' && (
                         <>

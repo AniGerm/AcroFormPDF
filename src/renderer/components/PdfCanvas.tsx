@@ -28,6 +28,7 @@ import {
   defaultFieldName,
   snapRect,
 } from '../../shared/types'
+import { cssFontFamily, cssFontWeight, normalizeTextStyle } from '../lib/textStyle'
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker
 
@@ -949,6 +950,15 @@ export default function PdfCanvas({
                 .map((f) => {
                   const screen = pdfRectToScreen(f.rect, size.height, zoom)
                   const selected = selectedIds.includes(f.id)
+                  const textStyle = normalizeTextStyle(f)
+                  const screenFontPx = Math.max(6, textStyle.fontSize * zoom)
+                  const textCss: CSSProperties = {
+                    fontSize: screenFontPx,
+                    fontFamily: cssFontFamily(textStyle.fontFamily),
+                    fontWeight: cssFontWeight(textStyle.fontBold),
+                    fontStyle: textStyle.fontItalic ? 'italic' : 'normal',
+                    textDecoration: textStyle.fontUnderline ? 'underline' : undefined,
+                  }
                   const choiceFill =
                     tool === 'fill' &&
                     !f.readOnly &&
@@ -997,6 +1007,7 @@ export default function PdfCanvas({
                         f.type === 'dropdown' ? (
                           <select
                             className="field-input field-choice"
+                            style={textCss}
                             value={f.value}
                             autoFocus={editingId === f.id && tool !== 'fill'}
                             onPointerDown={(e) => {
@@ -1026,6 +1037,7 @@ export default function PdfCanvas({
                         ) : f.type === 'listbox' ? (
                           <select
                             className="field-input field-choice"
+                            style={textCss}
                             size={Math.min(4, Math.max(2, f.options.length || 2))}
                             value={f.value}
                             autoFocus={editingId === f.id && tool !== 'fill'}
@@ -1056,6 +1068,7 @@ export default function PdfCanvas({
                         ) : f.multiline ? (
                           <textarea
                             className="field-input"
+                            style={textCss}
                             value={f.value}
                             autoFocus
                             onPointerDown={(e) => e.stopPropagation()}
@@ -1072,6 +1085,7 @@ export default function PdfCanvas({
                         ) : (
                           <input
                             className="field-input"
+                            style={textCss}
                             value={f.value}
                             autoFocus
                             onPointerDown={(e) => e.stopPropagation()}
@@ -1125,6 +1139,7 @@ export default function PdfCanvas({
                               className={`field-label${tool === 'fill' ? ' value-only' : ''}${
                                 showHint ? ' hint' : ''
                               }`}
+                              style={showHint ? { fontSize: screenFontPx } : textCss}
                             >
                               {label}
                             </span>

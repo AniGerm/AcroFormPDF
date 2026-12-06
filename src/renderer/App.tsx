@@ -69,6 +69,19 @@ interface DocTab {
   clipboard: FormField[] | null
 }
 
+/** Compare PDF paths across / vs \\ and trailing slash noise. */
+function sameDocPath(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false
+  const norm = (p: string) =>
+    p
+      .trim()
+      .replace(/\\/g, '/')
+      .replace(/\/+/g, '/')
+      .replace(/\/$/, '')
+      .toLowerCase()
+  return norm(a) === norm(b)
+}
+
 function fileTitle(path: string | null, fallback = 'Unbenannt.pdf') {
   if (!path) return fallback
   return path.split(/[/\\]/).pop() || fallback
@@ -156,7 +169,8 @@ export default function App() {
       setBusy(true)
       setError(null)
       try {
-        const created: DocTab[] = []
+        const loaded: DocTab[] = []
+        const extractErrors: string[] = []
         for (const file of entries) {
           const copy = file.data.slice(0)
           const sizes = await getPageSizes(copy.slice(0))
@@ -165,8 +179,11 @@ export default function App() {
             fields = await extractFields(copy.slice(0))
           } catch (extractErr) {
             console.warn('AcroForm-Felder konnten nicht gelesen werden:', extractErr)
+            extractErrors.push(
+              extractErr instanceof Error ? extractErr.message : String(extractErr),
+            )
           }
-          created.push({
+          loaded.push({
             id: createDocId(),
             path: file.path,
             name: fileTitle(file.path),
@@ -181,19 +198,45 @@ export default function App() {
             clipboard: null,
           })
         }
-        setTabs((prev) => {
-          const byPath = new Map(
-            prev.filter((t) => t.path).map((t) => [t.path as string, t.id] as const),
+        if (extractErrors.length) {
+          setError(
+            `AcroForm-Felder konnten nicht gelesen werden: ${extractErrors[0]}${
+              extractErrors.length > 1 ? ` (+${extractErrors.length - 1})` : ''
+            }`,
           )
-          const fresh = created.filter((c) => !c.path || !byPath.has(c.path))
-          if (!fresh.length) {
-            const focusPath = created.find((c) => c.path)?.path
-            const existingId = focusPath ? byPath.get(focusPath) : undefined
-            if (existingId) queueMicrotask(() => setActiveId(existingId))
-            return prev
+        }
+        setTabs((prev) => {
+          const next = [...prev]
+          let focusId: string | null = null
+          for (const doc of loaded) {
+            const idx = next.findIndex((t) => sameDocPath(t.path, doc.path))
+            if (idx >= 0) {
+              const existing = next[idx]!
+              next[idx] = {
+                ...existing,
+                path: doc.path,
+                name: doc.name,
+                data: doc.data,
+                pageSizes: doc.pageSizes,
+                fields: doc.fields,
+                annotations: [],
+                meta: { ...DEFAULT_DOC_META },
+                dirty: false,
+                viewRotation: 0,
+                history: new HistoryStack(),
+                clipboard: null,
+              }
+              focusId = existing.id
+            } else {
+              next.push(doc)
+              focusId = doc.id
+            }
           }
-          queueMicrotask(() => setActiveId(fresh[fresh.length - 1]!.id))
-          return [...prev, ...fresh]
+          if (focusId) {
+            const id = focusId
+            queueMicrotask(() => setActiveId(id))
+          }
+          return next
         })
         setSelectedIds([])
         setSelectedAnnotationId(null)
@@ -326,7 +369,21 @@ export default function App() {
           }
         }
         const fresh = buffer.slice(0)
-        const sizes = await getPageSizes(fresh)
+        const sizes = await getPageSizes(fresh.slice(0))
+        // Safety net: written bytes must still expose AcroForm fields on reopen.
+        if (fields.length > 0) {
+          let verified = 0
+          try {
+            verified = (await extractFields(fresh.slice(0))).length
+          } catch (verifyErr) {
+            console.warn('Feld-Verify nach Speichern fehlgeschlagen:', verifyErr)
+          }
+          if (verified === 0) {
+            setError(
+              'PDF gespeichert, aber die Felder lassen sich daraus nicht wieder lesen. Bitte Datei prüfen.',
+            )
+          }
+        }
         // Keep in-memory fields (same IDs) so selection/editing still works after save.
         // Re-extracting would mint new IDs and leave the UI unable to edit the selection.
         setTabs((prev) =>
@@ -1014,6 +1071,10 @@ export default function App() {
       readOnly: false,
       tooltip: fav.tooltip ?? '',
       format: fav.format ?? 'none',
+      fontBold: fav.fontBold ?? false,
+      fontItalic: fav.fontItalic ?? false,
+      fontUnderline: fav.fontUnderline ?? false,
+      richValue: '',
       tabOrder: 0,
       buttonLabel: 'OK',
       calculateFrom: [],
