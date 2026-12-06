@@ -290,6 +290,12 @@ function removeAllFields(doc: PDFDocument): void {
       }
     }
   }
+  // Guarantee a clean slate even if orphans remain in the object graph.
+  try {
+    form.acroForm.dict.set(PDFName.of('Fields'), doc.context.obj([]))
+  } catch {
+    /* ignore */
+  }
 }
 
 export async function getPageSizes(bytes: ArrayBuffer): Promise<PageSize[]> {
@@ -308,15 +314,17 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
   const seen = new Set<string>()
 
   for (const field of form.getFields()) {
-    const name = field.getName()
-    const acro = field.acroField
-    const widgets = acro.getWidgets()
-    const dict = acro.dict
-    const calc = readCalculate(dict)
-    const ctor = field.constructor.name
-    tab += 1
+    // One corrupt widget must not wipe the whole form on open.
+    try {
+      const name = field.getName()
+      const acro = field.acroField
+      const widgets = acro.getWidgets()
+      const dict = acro.dict
+      const calc = readCalculate(dict)
+      const ctor = field.constructor.name
+      tab += 1
 
-    if (ctor === 'PDFTextField') {
+      if (ctor === 'PDFTextField') {
       if (seen.has(name)) continue
       seen.add(name)
       const tf = field as ReturnType<typeof form.getTextField>
@@ -330,6 +338,12 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
       if (!w) continue
       const rect = widgetRect(w.dict)
       if (!rect) continue
+      let multiline = false
+      try {
+        multiline = tf.isMultiline()
+      } catch {
+        multiline = false
+      }
       fields.push(
         baseField({
           id: createFieldId(),
@@ -337,7 +351,7 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           type: 'text',
           pageIndex: pageIndexForRef(doc, w.dict),
           rect,
-          multiline: tf.isMultiline(),
+          multiline,
           value,
           tabOrder: tab,
           ...readFieldMeta(tf),
@@ -488,6 +502,9 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           tabOrder: tab,
         }),
       )
+    }
+    } catch (err) {
+      console.warn('AcroForm-Feld übersprungen:', err)
     }
   }
 
@@ -682,46 +699,50 @@ export async function writeDocument(
     const font = await getFont(f.fontFamily)
 
     if (f.type === 'text') {
-      const tf = form.createTextField(f.name)
-      if (f.multiline) tf.enableMultiline()
-      if (f.readOnly) tf.enableReadOnly()
-      if (f.required) tf.enableRequired()
-      tf.addToPage(page, {
-        x,
-        y,
-        width,
-        height,
-        textColor: rgb(0.1, 0.1, 0.12),
-        borderWidth: 0,
-        font,
-      })
-      makeWidgetTransparent(tf.acroField)
       try {
-        tf.setFontSize(f.fontSize)
-      } catch {
-        /* ignore */
-      }
-      try {
-        tf.acroField.dict.set(PDFName.of('Q'), doc.context.obj(alignToQuadding(f.align)))
-      } catch {
-        /* ignore */
-      }
-      applyUserString(tf.acroField.dict, f)
-      if (f.value) {
+        const tf = form.createTextField(f.name)
+        if (f.multiline) tf.enableMultiline()
+        if (f.readOnly) tf.enableReadOnly()
+        if (f.required) tf.enableRequired()
+        tf.addToPage(page, {
+          x,
+          y,
+          width,
+          height,
+          textColor: rgb(0.1, 0.1, 0.12),
+          borderWidth: 0,
+          font,
+        })
+        makeWidgetTransparent(tf.acroField)
         try {
-          tf.setText(f.value)
+          tf.setFontSize(f.fontSize)
         } catch {
           /* ignore */
         }
-      }
-      if (f.calculateOp && f.calculateFrom.length > 0) {
-        setCalculateAction(doc, tf.acroField.dict, f.calculateOp, f.calculateFrom)
-      } else if (f.calculateScript) {
-        const jsAction = doc.context.obj({
-          S: 'JavaScript',
-          JS: PDFString.of(f.calculateScript),
-        })
-        tf.acroField.dict.set(PDFName.of('AA'), doc.context.obj({ C: jsAction }))
+        try {
+          tf.acroField.dict.set(PDFName.of('Q'), doc.context.obj(alignToQuadding(f.align)))
+        } catch {
+          /* ignore */
+        }
+        applyUserString(tf.acroField.dict, f)
+        if (f.value) {
+          try {
+            tf.setText(f.value)
+          } catch {
+            /* ignore */
+          }
+        }
+        if (f.calculateOp && f.calculateFrom.length > 0) {
+          setCalculateAction(doc, tf.acroField.dict, f.calculateOp, f.calculateFrom)
+        } else if (f.calculateScript) {
+          const jsAction = doc.context.obj({
+            S: 'JavaScript',
+            JS: PDFString.of(f.calculateScript),
+          })
+          tf.acroField.dict.set(PDFName.of('AA'), doc.context.obj({ C: jsAction }))
+        }
+      } catch (err) {
+        console.warn(`Textfeld „${f.name}“ konnte nicht geschrieben werden:`, err)
       }
     } else if (f.type === 'dropdown') {
       const dd = form.createDropdown(f.name)
@@ -869,7 +890,12 @@ export async function writeDocument(
   }
 
   void degrees
-  return doc.save({ updateFieldAppearances: true })
+  try {
+    return await doc.save({ updateFieldAppearances: true })
+  } catch (err) {
+    console.warn('Appearance-Update fehlgeschlagen, speichere ohne:', err)
+    return doc.save({ updateFieldAppearances: false })
+  }
 }
 
 export async function writeFields(

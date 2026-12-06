@@ -18,7 +18,7 @@ const OPTIONS: { mode: SaveExportMode; title: string; hint: string; needsMeta: b
   {
     mode: 'meta-subdir',
     title: 'PDF + Metadaten im Unterordner',
-    hint: 'Zusätzlich Formular/Formular_meta.json — JSON bleibt übersichtlich gebündelt.',
+    hint: 'Ordner Formular/ mit Formular.pdf und Formular_meta.json zusammen.',
     needsMeta: true,
   },
   {

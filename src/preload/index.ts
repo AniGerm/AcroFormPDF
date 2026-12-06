@@ -34,9 +34,11 @@ const api = {
   ): Promise<string> => ipcRenderer.invoke('write-beside-pdf', pdfPath, content, suffix),
   writeMetaSubdir: (
     pdfPath: string,
+    pdfData: ArrayBuffer,
     content: string,
     suffix?: string,
-  ): Promise<string> => ipcRenderer.invoke('write-meta-subdir', pdfPath, content, suffix),
+  ): Promise<{ pdfPath: string; metaPath: string }> =>
+    ipcRenderer.invoke('write-meta-subdir', pdfPath, pdfData, content, suffix),
   writeT2Zip: (
     pdfPath: string,
     pdfData: ArrayBuffer,

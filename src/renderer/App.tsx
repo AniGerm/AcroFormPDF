@@ -224,28 +224,50 @@ export default function App() {
           written.byteOffset + written.byteLength,
         ) as ArrayBuffer
         let path = active.path
-        if (saveAs || !path) {
-          path = await window.acroform.savePdfDialog(active.name || 'formular.pdf', buffer)
-        } else {
-          path = await window.acroform.savePdf(path, buffer)
-        }
-        if (!path) return
         const suffix = settings.t2MetaSuffix || '_meta.json'
         const metaDoc = t2MetaDocument(fields)
-        if (mode !== 'pdf' && metaDoc.mapping.length > 0) {
+        if (mode === 'meta-subdir' && metaDoc.mapping.length > 0) {
+          // Ask for a target PDF path first (defines package name), then write
+          // both PDF + meta into Name/Name.pdf + Name/Name_meta.json.
+          if (saveAs || !path) {
+            path = await window.acroform.savePdfDialog(active.name || 'formular.pdf', buffer)
+            if (!path) return
+          }
           try {
-            if (mode === 'meta-subdir') {
-              await window.acroform.writeMetaSubdir(path, t2MetaJson(fields), suffix)
-            } else if (mode === 'zip') {
-              await window.acroform.writeT2Zip(path, buffer.slice(0), t2MetaJson(fields), suffix)
-            }
+            const packed = await window.acroform.writeMetaSubdir(
+              path,
+              buffer.slice(0),
+              t2MetaJson(fields),
+              suffix,
+            )
+            path = packed.pdfPath
           } catch (metaErr) {
-            console.warn('T2med-Export konnte nicht geschrieben werden:', metaErr)
+            console.warn('Paket-Ordner konnte nicht geschrieben werden:', metaErr)
             setError(
               metaErr instanceof Error
                 ? metaErr.message
-                : 'Zusatzdaten konnten nicht geschrieben werden',
+                : 'PDF/Metadaten im Unterordner fehlgeschlagen',
             )
+            return
+          }
+        } else {
+          if (saveAs || !path) {
+            path = await window.acroform.savePdfDialog(active.name || 'formular.pdf', buffer)
+          } else {
+            path = await window.acroform.savePdf(path, buffer)
+          }
+          if (!path) return
+          if (mode === 'zip' && metaDoc.mapping.length > 0) {
+            try {
+              await window.acroform.writeT2Zip(path, buffer.slice(0), t2MetaJson(fields), suffix)
+            } catch (metaErr) {
+              console.warn('T2med-ZIP konnte nicht geschrieben werden:', metaErr)
+              setError(
+                metaErr instanceof Error
+                  ? metaErr.message
+                  : 'ZIP-Export fehlgeschlagen',
+              )
+            }
           }
         }
         const fresh = buffer.slice(0)

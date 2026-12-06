@@ -111,16 +111,38 @@ export function pdfBaseName(pdfPath: string): string {
 }
 
 /**
- * Meta beside PDF but in a dedicated subfolder so the JSON is not lost among
- * other files: `/a/Formular.pdf` → `/a/Formular/Formular_meta.json`.
+ * Package folder for PDF + meta.
+ * `/a/Formular.pdf` → `/a/Formular/`
+ * `/a/Formular/Formular.pdf` (already packaged) → `/a/Formular/`
+ */
+export function t2PackageDirForPdf(pdfPath: string): string {
+  const base = pdfBaseName(pdfPath)
+  const sep = pdfPath.includes('\\') && !pdfPath.includes('/') ? '\\' : '/'
+  const parts = pdfPath.split(/[/\\]/)
+  const parent = parts.slice(0, -1).join(sep)
+  const parentBase = parts.length >= 2 ? parts[parts.length - 2] : ''
+  if (parentBase === base) return parent || base
+  return parent ? `${parent}${sep}${base}` : base
+}
+
+/** `/a/Formular.pdf` → `/a/Formular/Formular.pdf` */
+export function t2PdfPathInPackage(pdfPath: string): string {
+  const base = pdfBaseName(pdfPath)
+  const dir = t2PackageDirForPdf(pdfPath)
+  const sep = pdfPath.includes('\\') && !pdfPath.includes('/') ? '\\' : '/'
+  return `${dir}${sep}${base}.pdf`
+}
+
+/**
+ * Meta inside the package folder next to the PDF:
+ * `/a/Formular.pdf` → `/a/Formular/Formular_meta.json`.
  */
 export function t2MetaPathInSubdir(pdfPath: string, suffix?: string): string {
   const s = normalizeMetaSuffix(suffix)
   const base = pdfBaseName(pdfPath)
-  const dir = pdfPath.replace(/[/\\][^/\\]+$/, '')
+  const dir = t2PackageDirForPdf(pdfPath)
   const sep = pdfPath.includes('\\') && !pdfPath.includes('/') ? '\\' : '/'
-  const folder = dir ? `${dir}${sep}${base}` : base
-  return `${folder}${sep}${base}${s}`
+  return `${dir}${sep}${base}${s}`
 }
 
 /** ZIP next to PDF: `/a/Formular.pdf` → `/a/Formular.zip`. */

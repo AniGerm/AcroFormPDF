@@ -172,7 +172,7 @@ function registerIpc(): void {
 
   ipcMain.handle(
     'write-meta-subdir',
-    async (_e, pdfPath: string, content: string, suffix?: string) => {
+    async (_e, pdfPath: string, pdfData: ArrayBuffer, content: string, suffix?: string) => {
       if (typeof pdfPath !== 'string' || !pdfPath.toLowerCase().endsWith('.pdf')) {
         throw new Error('Ungültiger PDF-Pfad')
       }
@@ -181,11 +181,23 @@ function registerIpc(): void {
       const s = raw.startsWith('.') || raw.startsWith('_') ? raw : `.${raw}`
       const resolved = path.resolve(pdfPath)
       const base = path.basename(resolved, path.extname(resolved))
-      const dir = path.join(path.dirname(resolved), base)
+      const parent = path.dirname(resolved)
+      // Already inside Formular/Formular.pdf → keep that folder; else create it.
+      const dir = path.basename(parent) === base ? parent : path.join(parent, base)
       fs.mkdirSync(dir, { recursive: true })
+      const packagedPdf = path.join(dir, `${base}.pdf`)
       const metaPath = path.join(dir, `${base}${s}`)
+      fs.writeFileSync(packagedPdf, Buffer.from(pdfData))
       fs.writeFileSync(metaPath, content, 'utf8')
-      return metaPath
+      // Remove a leftover PDF outside the package folder (same basename).
+      if (path.resolve(resolved) !== path.resolve(packagedPdf) && fs.existsSync(resolved)) {
+        try {
+          fs.unlinkSync(resolved)
+        } catch {
+          /* ignore */
+        }
+      }
+      return { pdfPath: packagedPdf, metaPath }
     },
   )
 
