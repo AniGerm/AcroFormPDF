@@ -159,10 +159,34 @@ function registerIpc(): void {
     }
     if (typeof content !== 'string') throw new Error('Ungültige Zuordnung')
     const resolved = path.resolve(pdfPath)
-    const metaPath = resolved.replace(/\.pdf$/i, '.meta.json')
+    const metaPath = resolved.replace(/\.pdf$/i, '.Meta.JSON')
     fs.writeFileSync(metaPath, content, 'utf8')
     return metaPath
   })
+
+  ipcMain.handle(
+    'export-t2-meta-dialog',
+    async (_e, suggestedName: string, content: string) => {
+      const result = await dialog.showSaveDialog(mainWindow!, {
+        title: 'T2med-Zuordnung speichern',
+        defaultPath: suggestedName || 'Formular.Meta.JSON',
+        filters: [
+          { name: 'T2med Meta.JSON', extensions: ['Meta.JSON'] },
+          { name: 'JSON', extensions: ['json'] },
+        ],
+      })
+      if (result.canceled || !result.filePath) return null
+      let out = result.filePath
+      if (!/\.Meta\.JSON$/i.test(out)) {
+        if (/\.json$/i.test(out)) out = out.replace(/\.json$/i, '.Meta.JSON')
+        else out = `${out}.Meta.JSON`
+      } else {
+        out = out.replace(/\.Meta\.JSON$/i, '.Meta.JSON')
+      }
+      fs.writeFileSync(out, content, 'utf8')
+      return out
+    },
+  )
 
   ipcMain.handle('save-pdf', async (_e, filePath: string, data: ArrayBuffer) => {
     if (typeof filePath !== 'string' || !filePath.toLowerCase().endsWith('.pdf')) {

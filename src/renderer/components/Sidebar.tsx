@@ -207,7 +207,7 @@ export default function Sidebar(props: Props) {
                   <div className="form-row">
                     <FieldHelpLabel
                       label="Platzhalter"
-                      help="T2med-Platzhalter für die Zuordnungsdatei (Name.meta.json), z. B. ${Patient.nachname}. T2med liest den Platzhalter nicht aus dem Feldnamen."
+                      help="T2med-Platzhalter für die Datei Name.Meta.JSON neben dem PDF, z. B. ${Patient.nachname}. T2med liest den Platzhalter nicht aus dem Feldnamen."
                     />
                     <input
                       value={selected.placeholder ?? ''}

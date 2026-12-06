@@ -2,7 +2,13 @@ import { PDFDocument } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_FIELD, type FormField } from '../../shared/types'
 import { extractFields, writeDocument } from './formIo'
-import { normalizeFieldsForPdf, t2MetaDocument } from './t2Mapping'
+import {
+  ensureMetaJsonPath,
+  normalizeFieldsForPdf,
+  t2MetaDocument,
+  t2MetaPathForPdf,
+  t2MetaSuggestedName,
+} from './t2Mapping'
 
 function field(
   partial: Partial<FormField> & Pick<FormField, 'id' | 'name' | 'type' | 'pageIndex' | 'rect'>,
@@ -54,17 +60,21 @@ describe('T2med Feldnamen', () => {
     expect(again.find((f) => f.name === 'Nachname')?.placeholder).toBe('${Patient.nachname}')
 
     const meta = t2MetaDocument(prepared)
-    expect(meta.platzhalterzuordnungen).toEqual([
+    expect(meta.Platzhalterzuordnungen).toEqual([
       {
-        feldname: 'Nachname',
-        alternativeBezeichnung: 'Nachname',
-        platzhalterzuordnung: '${Patient.nachname}',
+        Feldname: 'Nachname',
+        AlternativeBezeichnung: 'Nachname',
+        Platzhalterzuordnung: '${Patient.nachname}',
       },
       {
-        feldname: 'Geschlecht',
-        alternativeBezeichnung: 'Geschlecht',
-        platzhalterzuordnung: '${Patient.geschlecht}',
+        Feldname: 'Geschlecht',
+        AlternativeBezeichnung: 'Geschlecht',
+        Platzhalterzuordnung: '${Patient.geschlecht}',
       },
     ])
+    expect(t2MetaPathForPdf('/tmp/Formular.pdf')).toBe('/tmp/Formular.Meta.JSON')
+    expect(t2MetaSuggestedName('Formular.pdf')).toBe('Formular.Meta.JSON')
+    expect(ensureMetaJsonPath('/tmp/x.json')).toBe('/tmp/x.Meta.JSON')
+    expect(ensureMetaJsonPath('/tmp/x.meta.json')).toBe('/tmp/x.Meta.JSON')
   })
 })

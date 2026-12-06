@@ -71,14 +71,45 @@ export function normalizeFieldsForPdf(
   })
 }
 
+/** Matches T2med „Platzhalterzuordnung“ columns (PascalCase for .NET). */
 export interface T2PlaceholderMapping {
-  feldname: string
-  alternativeBezeichnung: string
-  platzhalterzuordnung: string
+  Feldname: string
+  AlternativeBezeichnung: string
+  Platzhalterzuordnung: string
 }
 
-/** Sidecar T2med imports as „…meta.json“ under Vorlagenzusatzdaten. */
-export function t2MetaDocument(fields: FormField[]): { platzhalterzuordnungen: T2PlaceholderMapping[] } {
+export interface T2MetaDocument {
+  Platzhalterzuordnungen: T2PlaceholderMapping[]
+}
+
+/** Sidecar filename T2med expects next to the PDF (`Formular.Meta.JSON`). */
+export const T2_META_SUFFIX = '.Meta.JSON'
+
+export function t2MetaPathForPdf(pdfPath: string): string {
+  return pdfPath.replace(/\.pdf$/i, T2_META_SUFFIX)
+}
+
+export function t2MetaSuggestedName(pdfName: string): string {
+  const base = pdfName.replace(/\.pdf$/i, '').replace(/\.Meta\.JSON$/i, '')
+  return `${base || 'formular'}${T2_META_SUFFIX}`
+}
+
+/** Ensure a chosen save path ends with `.Meta.JSON`, not plain `.json`. */
+export function ensureMetaJsonPath(filePath: string): string {
+  if (/\.Meta\.JSON$/i.test(filePath)) {
+    return filePath.replace(/\.Meta\.JSON$/i, T2_META_SUFFIX)
+  }
+  if (/\.meta\.json$/i.test(filePath)) {
+    return filePath.replace(/\.meta\.json$/i, T2_META_SUFFIX)
+  }
+  if (/\.json$/i.test(filePath)) {
+    return filePath.replace(/\.json$/i, T2_META_SUFFIX)
+  }
+  return `${filePath}${T2_META_SUFFIX}`
+}
+
+/** Sidecar T2med imports under Vorlagenzusatzdaten. */
+export function t2MetaDocument(fields: FormField[]): T2MetaDocument {
   const rows: T2PlaceholderMapping[] = []
   const seenRadio = new Set<string>()
   for (const f of fields) {
@@ -89,21 +120,22 @@ export function t2MetaDocument(fields: FormField[]): { platzhalterzuordnungen: T
       if (seenRadio.has(key)) continue
       seenRadio.add(key)
       rows.push({
-        feldname: key,
-        alternativeBezeichnung: f.tooltip || toKlarname(placeholder),
-        platzhalterzuordnung: placeholder,
+        Feldname: key,
+        AlternativeBezeichnung: f.tooltip || toKlarname(placeholder),
+        Platzhalterzuordnung: placeholder,
       })
       continue
     }
     rows.push({
-      feldname: f.name,
-      alternativeBezeichnung: f.tooltip || toKlarname(placeholder),
-      platzhalterzuordnung: placeholder,
+      Feldname: f.name,
+      AlternativeBezeichnung: f.tooltip || toKlarname(placeholder),
+      Platzhalterzuordnung: placeholder,
     })
   }
-  return { platzhalterzuordnungen: rows }
+  return { Platzhalterzuordnungen: rows }
 }
 
+/** UTF-8 with BOM — Windows/.NET file pickers often expect it. */
 export function t2MetaJson(fields: FormField[]): string {
-  return JSON.stringify(t2MetaDocument(fields), null, 2)
+  return `\uFEFF${JSON.stringify(t2MetaDocument(fields), null, 2)}\n`
 }

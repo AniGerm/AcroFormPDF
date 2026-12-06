@@ -29,6 +29,8 @@ const api = {
     ipcRenderer.invoke('save-pdf', filePath, data),
   writeBesidePdf: (pdfPath: string, content: string): Promise<string> =>
     ipcRenderer.invoke('write-beside-pdf', pdfPath, content),
+  exportT2MetaDialog: (suggestedName: string, content: string): Promise<string | null> =>
+    ipcRenderer.invoke('export-t2-meta-dialog', suggestedName, content),
   exportFavoritesDialog: (favorites: FavoriteField[]): Promise<string | null> =>
     ipcRenderer.invoke('export-favorites-dialog', favorites),
   importFavoritesDialog: (): Promise<FavoriteField[] | null> =>

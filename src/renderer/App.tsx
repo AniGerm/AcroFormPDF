@@ -8,7 +8,12 @@ import DocTabs from './components/DocTabs'
 import NavPanel from './components/NavPanel'
 import ShortcutsModal from './components/ShortcutsModal'
 import { extractFields, evaluateCalculations, getPageSizes, writeDocument } from './lib/formIo'
-import { normalizeFieldsForPdf, t2MetaDocument, t2MetaJson } from './lib/t2Mapping'
+import {
+  normalizeFieldsForPdf,
+  t2MetaDocument,
+  t2MetaJson,
+  t2MetaSuggestedName,
+} from './lib/t2Mapping'
 import {
   applyValuesToFields,
   fieldsToFdf,
@@ -214,7 +219,7 @@ export default function App() {
           path = await window.acroform.savePdf(path, buffer)
         }
         if (!path) return
-        if (t2MetaDocument(fields).platzhalterzuordnungen.length > 0) {
+        if (t2MetaDocument(fields).Platzhalterzuordnungen.length > 0) {
           try {
             await window.acroform.writeBesidePdf(path, t2MetaJson(fields))
           } catch (metaErr) {
@@ -388,8 +393,10 @@ export default function App() {
         case 'export-t2-meta': {
           if (!active) break
           const fields = normalizeFieldsForPdf(active.fields)
-          const suggested = `${active.name.replace(/\.pdf$/i, '')}.meta.json`
-          await window.acroform.exportTextDialog(suggested, t2MetaJson(fields), 'json')
+          await window.acroform.exportT2MetaDialog(
+            t2MetaSuggestedName(active.name),
+            t2MetaJson(fields),
+          )
           break
         }
         case 'export-fields-json':
