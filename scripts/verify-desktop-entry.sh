@@ -36,6 +36,15 @@ if (d.StartupWMClass !== exe) {
   console.error(`FAIL: StartupWMClass (${d.StartupWMClass}) != executableName (${exe})`)
   process.exit(1)
 }
+if (!String(d.MimeType || '').includes('application/pdf')) {
+  console.error('FAIL: desktop MimeType must include application/pdf')
+  process.exit(1)
+}
+const afterInstall = fs.readFileSync('build/linux/after-install.sh', 'utf8')
+if (!afterInstall.includes('%U') && !afterInstall.includes('%F')) {
+  console.error('FAIL: after-install desktop Exec must pass %U/%F for Nautilus open')
+  process.exit(1)
+}
 console.log(`OK: package.json desktop (${d.Name}, WMClass=${d.StartupWMClass})`)
 NODE
 

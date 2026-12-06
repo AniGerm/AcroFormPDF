@@ -1,6 +1,6 @@
 {
   "name": "acroform-pdf",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "description": "Visueller AcroForm-PDF-Editor zum Platzieren und Taggen von Formularfeldern",
   "main": "dist-electron/main.js",
   "homepage": "https://github.com/AniGerm/AcroFormPDF",
@@ -70,6 +70,15 @@
         "provider": "github",
         "owner": "AniGerm",
         "repo": "AcroFormPDF"
+      }
+    ],
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "PDF",
+        "description": "PDF Document",
+        "mimeType": "application/pdf",
+        "role": "Editor"
       }
     ],
     "win": {

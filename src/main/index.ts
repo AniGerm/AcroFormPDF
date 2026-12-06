@@ -20,6 +20,7 @@ import { buildAppMenu } from './menu'
 import type { AppSettings, FavoriteField } from '../shared/types'
 import { dataUrlToBytes, isJpegDataUrl } from '../shared/dataUrl'
 import { buildZip } from './zipStore'
+import { collectPdfPathsFromArgv } from './cliArgs'
 
 app.setName('AcroForm PDF')
 
@@ -33,6 +34,45 @@ if (process.platform === 'win32') {
 
 let mainWindow: BrowserWindow | null = null
 const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL
+/** PDFs waiting until the renderer subscribed / finished loading. */
+const pendingOpenPaths: string[] = []
+let rendererReady = false
+
+function queueOpenPaths(paths: string[]): void {
+  const unique = [...new Set(paths.filter(Boolean))]
+  if (!unique.length) return
+  if (!mainWindow || mainWindow.isDestroyed() || !rendererReady) {
+    for (const p of unique) {
+      if (!pendingOpenPaths.includes(p)) pendingOpenPaths.push(p)
+    }
+    return
+  }
+  mainWindow.webContents.send('open-paths', unique)
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function flushPendingOpenPaths(): void {
+  if (!pendingOpenPaths.length) return
+  const paths = pendingOpenPaths.splice(0, pendingOpenPaths.length)
+  queueOpenPaths(paths)
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', (_event, argv) => {
+    queueOpenPaths(collectPdfPathsFromArgv(argv))
+  })
+}
+
+// macOS / some Linux portals deliver files via open-file before ready.
+app.on('open-file', (event, filePath) => {
+  event.preventDefault()
+  queueOpenPaths([filePath])
+})
 
 function preloadPath(): string {
   const candidates = [
@@ -84,6 +124,7 @@ function createWindow(): BrowserWindow {
   win.webContents.on('did-finish-load', () => {
     clearTimeout(showFallback)
     reveal()
+    // Renderer may still be mounting; startup files also go via get-startup-files.
   })
   win.webContents.on('did-fail-load', (_e, code, desc, url) => {
     clearTimeout(showFallback)
@@ -393,22 +434,39 @@ function registerIpc(): void {
   ipcMain.handle('check-update', () => checkForUpdates())
   ipcMain.handle('download-update', () => downloadUpdate())
   ipcMain.handle('install-update', () => installUpdate())
+
+  ipcMain.handle('get-startup-files', () => {
+    rendererReady = true
+    const fromArgv = collectPdfPathsFromArgv(process.argv)
+    const queued = pendingOpenPaths.splice(0, pendingOpenPaths.length)
+    return [...new Set([...fromArgv, ...queued])]
+  })
+
+  ipcMain.handle('renderer-ready', () => {
+    rendererReady = true
+    flushPendingOpenPaths()
+    return true
+  })
 }
 
-app.whenReady().then(() => {
-  const settings = loadSettings()
-  try {
-    setGithubRepo(settings.githubRepo)
-  } catch {
-    /* default */
-  }
-  registerIpc()
-  mainWindow = createWindow()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow()
-    else mainWindow?.show()
+if (gotSingleInstanceLock) {
+  app.whenReady().then(() => {
+    const settings = loadSettings()
+    try {
+      setGithubRepo(settings.githubRepo)
+    } catch {
+      /* default */
+    }
+    registerIpc()
+    mainWindow = createWindow()
+    // Cold start from Nautilus: argv already has the PDF.
+    queueOpenPaths(collectPdfPathsFromArgv(process.argv))
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow()
+      else mainWindow?.show()
+    })
   })
-})
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

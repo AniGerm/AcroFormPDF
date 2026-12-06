@@ -150,48 +150,103 @@ export default function App() {
     [activeId],
   )
 
+  const openPdfEntries = useCallback(
+    async (entries: { path: string; data: ArrayBuffer }[]) => {
+      if (!entries.length) return
+      setBusy(true)
+      setError(null)
+      try {
+        const created: DocTab[] = []
+        for (const file of entries) {
+          const copy = file.data.slice(0)
+          const sizes = await getPageSizes(copy.slice(0))
+          let fields: FormField[] = []
+          try {
+            fields = await extractFields(copy.slice(0))
+          } catch (extractErr) {
+            console.warn('AcroForm-Felder konnten nicht gelesen werden:', extractErr)
+          }
+          created.push({
+            id: createDocId(),
+            path: file.path,
+            name: fileTitle(file.path),
+            data: copy,
+            pageSizes: sizes,
+            fields,
+            annotations: [],
+            meta: { ...DEFAULT_DOC_META },
+            dirty: false,
+            viewRotation: 0,
+            history: new HistoryStack(),
+            clipboard: null,
+          })
+        }
+        setTabs((prev) => {
+          const byPath = new Map(
+            prev.filter((t) => t.path).map((t) => [t.path as string, t.id] as const),
+          )
+          const fresh = created.filter((c) => !c.path || !byPath.has(c.path))
+          if (!fresh.length) {
+            const focusPath = created.find((c) => c.path)?.path
+            const existingId = focusPath ? byPath.get(focusPath) : undefined
+            if (existingId) queueMicrotask(() => setActiveId(existingId))
+            return prev
+          }
+          queueMicrotask(() => setActiveId(fresh[fresh.length - 1]!.id))
+          return [...prev, ...fresh]
+        })
+        setSelectedIds([])
+        setSelectedAnnotationId(null)
+        setTool('select')
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [],
+  )
+
   const openFiles = useCallback(async () => {
     const result = await window.acroform.openPdfDialog()
     if (!result?.length) return
-    setBusy(true)
-    setError(null)
-    try {
-      const created: DocTab[] = []
-      for (const file of result) {
-        const copy = file.data.slice(0)
-        const sizes = await getPageSizes(copy.slice(0))
-        let fields: FormField[] = []
+    await openPdfEntries(result)
+  }, [openPdfEntries])
+
+  const openPaths = useCallback(
+    async (paths: string[]) => {
+      const entries: { path: string; data: ArrayBuffer }[] = []
+      for (const filePath of paths) {
         try {
-          fields = await extractFields(copy.slice(0))
-        } catch (extractErr) {
-          console.warn('AcroForm-Felder konnten nicht gelesen werden:', extractErr)
+          const data = await window.acroform.readPdf(filePath)
+          entries.push({ path: filePath, data })
+        } catch (e) {
+          console.warn('PDF konnte nicht geladen werden:', filePath, e)
         }
-        created.push({
-          id: createDocId(),
-          path: file.path,
-          name: fileTitle(file.path),
-          data: copy,
-          pageSizes: sizes,
-          fields,
-          annotations: [],
-          meta: { ...DEFAULT_DOC_META },
-          dirty: false,
-          viewRotation: 0,
-          history: new HistoryStack(),
-          clipboard: null,
-        })
       }
-      setTabs((prev) => [...prev, ...created])
-      setActiveId(created[created.length - 1]?.id ?? null)
-      setSelectedIds([])
-      setSelectedAnnotationId(null)
-      setTool('select')
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusy(false)
+      await openPdfEntries(entries)
+    },
+    [openPdfEntries],
+  )
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const startup = await window.acroform.getStartupFiles()
+        if (!cancelled && startup?.length) await openPaths(startup)
+      } finally {
+        if (!cancelled) void window.acroform.rendererReady()
+      }
+    })()
+    const off = window.acroform.onOpenPaths((paths) => {
+      void openPaths(paths)
+    })
+    return () => {
+      cancelled = true
+      off()
     }
-  }, [])
+  }, [openPaths])
 
   const buildBytes = useCallback(async (doc: DocTab) => {
     const bytes = await writeDocument(doc.data.slice(0), doc.fields, doc.annotations, doc.meta)

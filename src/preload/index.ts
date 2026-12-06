@@ -83,6 +83,14 @@ const api = {
     ipcRenderer.on('menu-action', handler)
     return () => ipcRenderer.removeListener('menu-action', handler)
   },
+  /** PDFs passed on the command line / from the file manager (Nautilus %U). */
+  getStartupFiles: (): Promise<string[]> => ipcRenderer.invoke('get-startup-files'),
+  rendererReady: (): Promise<boolean> => ipcRenderer.invoke('renderer-ready'),
+  onOpenPaths: (cb: (paths: string[]) => void): (() => void) => {
+    const handler = (_: Electron.IpcRendererEvent, paths: string[]) => cb(paths)
+    ipcRenderer.on('open-paths', handler)
+    return () => ipcRenderer.removeListener('open-paths', handler)
+  },
 }
 
 contextBridge.exposeInMainWorld('acroform', api)
