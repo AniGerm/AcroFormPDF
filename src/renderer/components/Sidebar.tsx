@@ -169,6 +169,11 @@ export default function Sidebar(props: Props) {
                       className={`field-list-item${selectedIds.includes(f.id) ? ' selected' : ''}`}
                       data-type={f.type}
                       onClick={() => onSelect([f.id])}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        onSelect([f.id])
+                        if (window.confirm(`Feld „${f.name}“ löschen?`)) onDeleteSelected()
+                      }}
                     >
                       <span className="dot" />
                       <span className="meta">
@@ -207,7 +212,7 @@ export default function Sidebar(props: Props) {
                   <div className="form-row">
                     <FieldHelpLabel
                       label="Platzhalter"
-                      help="T2med-Platzhalter für die Datei Name.Meta.JSON neben dem PDF, z. B. ${Patient.nachname}. T2med liest den Platzhalter nicht aus dem Feldnamen."
+                      help="T2med-Platzhalter für die Sidecar-Datei neben dem PDF (Endung in den Einstellungen, Standard .json), z. B. ${Patient.nachname}."
                     />
                     <input
                       value={selected.placeholder ?? ''}

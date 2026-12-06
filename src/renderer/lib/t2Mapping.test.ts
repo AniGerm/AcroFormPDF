@@ -72,9 +72,12 @@ describe('T2med Feldnamen', () => {
         Platzhalterzuordnung: '${Patient.geschlecht}',
       },
     ])
-    expect(t2MetaPathForPdf('/tmp/Formular.pdf')).toBe('/tmp/Formular.Meta.JSON')
-    expect(t2MetaSuggestedName('Formular.pdf')).toBe('Formular.Meta.JSON')
-    expect(ensureMetaJsonPath('/tmp/x.json')).toBe('/tmp/x.Meta.JSON')
-    expect(ensureMetaJsonPath('/tmp/x.meta.json')).toBe('/tmp/x.Meta.JSON')
+    expect(t2MetaPathForPdf('/tmp/Formular.pdf')).toBe('/tmp/Formular.json')
+    expect(t2MetaPathForPdf('/tmp/Formular.pdf', '.Meta.JSON')).toBe(
+      '/tmp/Formular.Meta.JSON',
+    )
+    expect(t2MetaSuggestedName('Formular.pdf')).toBe('Formular.json')
+    expect(ensureMetaJsonPath('/tmp/x.json')).toBe('/tmp/x.json')
+    expect(ensureMetaJsonPath('/tmp/x.json', '.Meta.JSON')).toBe('/tmp/x.Meta.JSON')
   })
 })

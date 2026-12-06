@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { pdfRectToScreen, screenRectToPdf } from '../lib/coords'
@@ -50,6 +57,18 @@ interface Props {
   onPlaceFavorite?: FormField | null
   consumePlaceFavorite?: () => void
   onPageVisible?: (pageIndex: number) => void
+  onDeleteSelected?: () => void
+  onCopySelected?: () => void
+  onShowFieldProps?: () => void
+  onShowAnnProps?: () => void
+}
+
+interface CtxMenu {
+  x: number
+  y: number
+  kind: 'field' | 'ann'
+  fieldId?: string
+  annId?: string
 }
 
 interface DragState {
@@ -166,6 +185,10 @@ export default function PdfCanvas({
   onPlaceFavorite,
   consumePlaceFavorite,
   onPageVisible,
+  onDeleteSelected,
+  onCopySelected,
+  onShowFieldProps,
+  onShowAnnProps,
 }: Props) {
   const [pageCount, setPageCount] = useState(0)
   const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([])
@@ -184,6 +207,7 @@ export default function PdfCanvas({
     points: { x: number; y: number }[]
   } | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [ctxMenu, setCtxMenu] = useState<CtxMenu | null>(null)
   const [snapGuides, setSnapGuides] = useState<{
     pageIndex: number
     guides: SnapGuide[]
@@ -311,6 +335,7 @@ export default function PdfCanvas({
         return
       }
       if (editingIdRef.current) return
+      if (e.key === 'Escape') setCtxMenu(null)
       const ids = selectedIdsRef.current
       if (!ids.length) return
       const step = e.shiftKey ? gridSize : 1
@@ -330,9 +355,30 @@ export default function PdfCanvas({
         ),
       )
     }
+    const closeMenu = () => setCtxMenu(null)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', closeMenu)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('pointerdown', closeMenu)
+    }
   }, [commitFields, gridSize])
+
+  const openFieldMenu = (e: ReactMouseEvent, field: FormField) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!selectedIds.includes(field.id)) onSelect([field.id])
+    onSelectAnnotation(null)
+    setCtxMenu({ x: e.clientX, y: e.clientY, kind: 'field', fieldId: field.id })
+  }
+
+  const openAnnMenu = (e: ReactMouseEvent, ann: Annotation) => {
+    e.preventDefault()
+    e.stopPropagation()
+    onSelectAnnotation(ann.id)
+    onSelect([])
+    setCtxMenu({ x: e.clientX, y: e.clientY, kind: 'ann', annId: ann.id })
+  }
 
   const makeField = (
     type: FormField['type'],
@@ -723,7 +769,7 @@ export default function PdfCanvas({
     const screen = pdfRectToScreen(a.rect, pageH, zoom)
     const selected = selectedAnnotationId === a.id
     const type = a.type
-    const style: React.CSSProperties = {
+    const style: CSSProperties = {
       left: screen.left,
       top: screen.top,
       width: screen.width,
@@ -766,6 +812,7 @@ export default function PdfCanvas({
         className={`ann-box${selected ? ' selected' : ''}${annVisualClass(type)}`}
         style={style}
         onPointerDown={(ev) => onPointerDownAnn(ev, a)}
+        onContextMenu={(ev) => openAnnMenu(ev, a)}
         onDoubleClick={(ev) => {
           ev.stopPropagation()
           if (type === 'note' || type === 'textbox') {
@@ -818,6 +865,7 @@ export default function PdfCanvas({
   }
 
   return (
+    <>
     <div className="pages">
       {pages.map((i) => {
         const size = pageSizes[i] ?? { width: 595, height: 842 }
@@ -913,6 +961,7 @@ export default function PdfCanvas({
                         height: screen.height,
                       }}
                       onPointerDown={(e) => onPointerDownField(e, f)}
+                      onContextMenu={(e) => openFieldMenu(e, f)}
                       onDoubleClick={(e) => {
                         e.stopPropagation()
                         if (f.type === 'text' || f.type === 'dropdown' || f.type === 'listbox') {
@@ -1118,5 +1167,75 @@ export default function PdfCanvas({
         )
       })}
     </div>
+    {ctxMenu && (
+      <div
+        className="ctx-menu"
+        style={{ left: ctxMenu.x, top: ctxMenu.y }}
+        onPointerDown={(e) => e.stopPropagation()}
+        role="menu"
+      >
+        {ctxMenu.kind === 'field' && (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setCtxMenu(null)
+                onShowFieldProps?.()
+              }}
+            >
+              Eigenschaften
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setCtxMenu(null)
+                onCopySelected?.()
+              }}
+            >
+              Kopieren
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="danger"
+              onClick={() => {
+                setCtxMenu(null)
+                onDeleteSelected?.()
+              }}
+            >
+              Löschen
+            </button>
+          </>
+        )}
+        {ctxMenu.kind === 'ann' && (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setCtxMenu(null)
+                onShowAnnProps?.()
+              }}
+            >
+              Eigenschaften
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="danger"
+              onClick={() => {
+                setCtxMenu(null)
+                onDeleteSelected?.()
+              }}
+            >
+              Löschen
+            </button>
+          </>
+        )}
+      </div>
+    )}
+    </>
   )
 }

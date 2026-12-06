@@ -221,7 +221,11 @@ export default function App() {
         if (!path) return
         if (t2MetaDocument(fields).Platzhalterzuordnungen.length > 0) {
           try {
-            await window.acroform.writeBesidePdf(path, t2MetaJson(fields))
+            await window.acroform.writeBesidePdf(
+              path,
+              t2MetaJson(fields),
+              settings.t2MetaSuffix || '.json',
+            )
           } catch (metaErr) {
             console.warn('T2med-Zuordnung konnte nicht geschrieben werden:', metaErr)
           }
@@ -255,7 +259,7 @@ export default function App() {
         setBusy(false)
       }
     },
-    [active],
+    [active, settings.t2MetaSuffix],
   )
 
   const replaceActiveBytes = useCallback(
@@ -393,9 +397,11 @@ export default function App() {
         case 'export-t2-meta': {
           if (!active) break
           const fields = normalizeFieldsForPdf(active.fields)
+          const suffix = settings.t2MetaSuffix || '.json'
           await window.acroform.exportT2MetaDialog(
-            t2MetaSuggestedName(active.name),
+            t2MetaSuggestedName(active.name, suffix),
             t2MetaJson(fields),
+            suffix,
           )
           break
         }
@@ -805,11 +811,44 @@ export default function App() {
       selectedIds,
       settings.darkMode,
       settings.snapToGrid,
+      settings.t2MetaSuffix,
       tabs,
     ],
   )
 
   useEffect(() => window.acroform.onMenuAction((a) => void handleMenu(a)), [handleMenu])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return
+      if (!selectedIds.length && !selectedAnnotationId) return
+      const target = e.target as HTMLElement | null
+      if (target) {
+        const tag = target.tagName
+        const typing =
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target.isContentEditable
+        if (typing) {
+          // Allow Del while Favoriten-Suche focused; block only in property editors / canvas inputs.
+          const inFieldEditor =
+            !!target.closest('.form-grid') ||
+            !!target.closest('.field-input') ||
+            !!target.closest('.options-table')
+          if (inFieldEditor) return
+          if (tag === 'INPUT' || tag === 'TEXTAREA') {
+            const input = target as HTMLInputElement | HTMLTextAreaElement
+            if ((input.value ?? '').length > 0) return
+          }
+        }
+      }
+      e.preventDefault()
+      void handleMenu('delete-selected')
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [handleMenu, selectedAnnotationId, selectedIds.length])
 
   useEffect(() => {
     void window.acroform.saveSettings({ lastZoom: zoom })
@@ -1018,6 +1057,10 @@ export default function App() {
                 onPlaceFavorite={pendingFavorite}
                 consumePlaceFavorite={() => setPendingFavorite(null)}
                 onPageVisible={setCurrentPage}
+                onDeleteSelected={() => void handleMenu('delete-selected')}
+                onCopySelected={() => void handleMenu('copy')}
+                onShowFieldProps={() => setSidebarTab('fields')}
+                onShowAnnProps={() => setSidebarTab('marks')}
               />
             </>
           )}

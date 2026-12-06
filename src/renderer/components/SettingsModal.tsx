@@ -16,6 +16,7 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
   const [snap, setSnap] = useState(settings.snapToGrid)
   const [grid, setGrid] = useState(settings.gridSize)
   const [author, setAuthor] = useState(settings.authorName)
+  const [t2MetaSuffix, setT2MetaSuffix] = useState(settings.t2MetaSuffix || '.json')
   const [version, setVersion] = useState('')
   const [update, setUpdate] = useState<UpdateStatus | null>(null)
   const [busy, setBusy] = useState(false)
@@ -29,6 +30,7 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
     setSnap(settings.snapToGrid)
     setGrid(settings.gridSize)
     setAuthor(settings.authorName)
+    setT2MetaSuffix(settings.t2MetaSuffix || '.json')
     setError(null)
     void (async () => {
       setVersion(await window.acroform.getVersion())
@@ -39,6 +41,7 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
   if (!open) return null
 
   async function persist() {
+    const suffixRaw = t2MetaSuffix.trim() || '.json'
     await onSave({
       githubRepo: repo.trim(),
       checkUpdatesOnStart: checkOnStart,
@@ -46,6 +49,7 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
       snapToGrid: snap,
       gridSize: grid,
       authorName: author,
+      t2MetaSuffix: suffixRaw.startsWith('.') ? suffixRaw : `.${suffixRaw}`,
     })
   }
 
@@ -148,6 +152,24 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
               value={grid}
               onChange={(e) => setGrid(Number(e.target.value) || 8)}
             />
+          </div>
+          <div className="form-row">
+            <FieldHelpLabel
+              htmlFor="t2-suffix"
+              label="T2med-Zuordnungsdatei (Endung)"
+              help="Dateiendung der Sidecar-Datei neben dem PDF. Hersteller-Vorlagen nutzen oft nur .json (Standard). Alternativen: .Meta.JSON oder .meta.json."
+            />
+            <input
+              id="t2-suffix"
+              value={t2MetaSuffix}
+              placeholder=".json"
+              onChange={(e) => setT2MetaSuffix(e.target.value)}
+            />
+            <p className="muted-hint">
+              Beispiel: Formular.pdf → Formular{(t2MetaSuffix.trim() || '.json').startsWith('.')
+                ? t2MetaSuffix.trim() || '.json'
+                : `.${t2MetaSuffix.trim()}`}
+            </p>
           </div>
         </div>
 

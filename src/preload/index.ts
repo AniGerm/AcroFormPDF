@@ -27,10 +27,17 @@ const api = {
   ): Promise<string | null> => ipcRenderer.invoke('save-pdf-dialog', suggestedName, data),
   savePdf: (filePath: string, data: ArrayBuffer): Promise<string> =>
     ipcRenderer.invoke('save-pdf', filePath, data),
-  writeBesidePdf: (pdfPath: string, content: string): Promise<string> =>
-    ipcRenderer.invoke('write-beside-pdf', pdfPath, content),
-  exportT2MetaDialog: (suggestedName: string, content: string): Promise<string | null> =>
-    ipcRenderer.invoke('export-t2-meta-dialog', suggestedName, content),
+  writeBesidePdf: (
+    pdfPath: string,
+    content: string,
+    suffix?: string,
+  ): Promise<string> => ipcRenderer.invoke('write-beside-pdf', pdfPath, content, suffix),
+  exportT2MetaDialog: (
+    suggestedName: string,
+    content: string,
+    suffix?: string,
+  ): Promise<string | null> =>
+    ipcRenderer.invoke('export-t2-meta-dialog', suggestedName, content, suffix),
   exportFavoritesDialog: (favorites: FavoriteField[]): Promise<string | null> =>
     ipcRenderer.invoke('export-favorites-dialog', favorites),
   importFavoritesDialog: (): Promise<FavoriteField[] | null> =>

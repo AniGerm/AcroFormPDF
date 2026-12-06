@@ -114,6 +114,8 @@ export interface AppSettings {
   gridSize: number
   authorName: string
   fitMode: FitMode
+  /** Filename suffix for T2med sidecar next to the PDF, e.g. `.json` or `.Meta.JSON`. */
+  t2MetaSuffix: string
 }
 
 export type FitMode = 'custom' | 'width' | 'page'
@@ -127,6 +129,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   gridSize: 8,
   authorName: '',
   fitMode: 'custom',
+  t2MetaSuffix: '.json',
 }
 
 export const DEFAULT_FIELD: Omit<FormField, 'id' | 'name' | 'pageIndex' | 'rect'> = {

@@ -153,35 +153,42 @@ function registerIpc(): void {
     },
   )
 
-  ipcMain.handle('write-beside-pdf', async (_e, pdfPath: string, content: string) => {
-    if (typeof pdfPath !== 'string' || !pdfPath.toLowerCase().endsWith('.pdf')) {
-      throw new Error('Ungültiger PDF-Pfad')
-    }
-    if (typeof content !== 'string') throw new Error('Ungültige Zuordnung')
-    const resolved = path.resolve(pdfPath)
-    const metaPath = resolved.replace(/\.pdf$/i, '.Meta.JSON')
-    fs.writeFileSync(metaPath, content, 'utf8')
-    return metaPath
-  })
+  ipcMain.handle(
+    'write-beside-pdf',
+    async (_e, pdfPath: string, content: string, suffix?: string) => {
+      if (typeof pdfPath !== 'string' || !pdfPath.toLowerCase().endsWith('.pdf')) {
+        throw new Error('Ungültiger PDF-Pfad')
+      }
+      if (typeof content !== 'string') throw new Error('Ungültige Zuordnung')
+      const raw = typeof suffix === 'string' && suffix.trim() ? suffix.trim() : '.json'
+      const s = raw.startsWith('.') ? raw : `.${raw}`
+      const resolved = path.resolve(pdfPath)
+      const metaPath = resolved.replace(/\.pdf$/i, s)
+      fs.writeFileSync(metaPath, content, 'utf8')
+      return metaPath
+    },
+  )
 
   ipcMain.handle(
     'export-t2-meta-dialog',
-    async (_e, suggestedName: string, content: string) => {
+    async (_e, suggestedName: string, content: string, suffix?: string) => {
+      const raw = typeof suffix === 'string' && suffix.trim() ? suffix.trim() : '.json'
+      const s = raw.startsWith('.') ? raw : `.${raw}`
+      const ext = s.replace(/^\./, '') || 'json'
       const result = await dialog.showSaveDialog(mainWindow!, {
         title: 'T2med-Zuordnung speichern',
-        defaultPath: suggestedName || 'Formular.Meta.JSON',
+        defaultPath: suggestedName || `Formular${s}`,
         filters: [
-          { name: 'T2med Meta.JSON', extensions: ['Meta.JSON'] },
+          { name: `T2med Zuordnung (*${s})`, extensions: [ext] },
           { name: 'JSON', extensions: ['json'] },
         ],
       })
       if (result.canceled || !result.filePath) return null
       let out = result.filePath
-      if (!/\.Meta\.JSON$/i.test(out)) {
-        if (/\.json$/i.test(out)) out = out.replace(/\.json$/i, '.Meta.JSON')
-        else out = `${out}.Meta.JSON`
-      } else {
-        out = out.replace(/\.Meta\.JSON$/i, '.Meta.JSON')
+      const esc = s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      if (!new RegExp(`${esc}$`, 'i').test(out)) {
+        if (/\.json$/i.test(out)) out = out.replace(/\.json$/i, s)
+        else out = `${out}${s}`
       }
       fs.writeFileSync(out, content, 'utf8')
       return out

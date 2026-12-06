@@ -82,30 +82,45 @@ export interface T2MetaDocument {
   Platzhalterzuordnungen: T2PlaceholderMapping[]
 }
 
-/** Sidecar filename T2med expects next to the PDF (`Formular.Meta.JSON`). */
-export const T2_META_SUFFIX = '.Meta.JSON'
+const DEFAULT_SUFFIX = '.json'
 
-export function t2MetaPathForPdf(pdfPath: string): string {
-  return pdfPath.replace(/\.pdf$/i, T2_META_SUFFIX)
+/** Normalize user setting to a dotted suffix like `.json` or `.Meta.JSON`. */
+export function normalizeMetaSuffix(raw: string | undefined | null): string {
+  const t = (raw ?? DEFAULT_SUFFIX).trim()
+  if (!t) return DEFAULT_SUFFIX
+  const withDot = t.startsWith('.') ? t : `.${t}`
+  return withDot
 }
 
-export function t2MetaSuggestedName(pdfName: string): string {
-  const base = pdfName.replace(/\.pdf$/i, '').replace(/\.Meta\.JSON$/i, '')
-  return `${base || 'formular'}${T2_META_SUFFIX}`
+export function t2MetaPathForPdf(pdfPath: string, suffix?: string): string {
+  const s = normalizeMetaSuffix(suffix)
+  return pdfPath.replace(/\.pdf$/i, s)
 }
 
-/** Ensure a chosen save path ends with `.Meta.JSON`, not plain `.json`. */
-export function ensureMetaJsonPath(filePath: string): string {
-  if (/\.Meta\.JSON$/i.test(filePath)) {
-    return filePath.replace(/\.Meta\.JSON$/i, T2_META_SUFFIX)
+export function t2MetaSuggestedName(pdfName: string, suffix?: string): string {
+  const s = normalizeMetaSuffix(suffix)
+  const base = pdfName
+    .replace(/\.pdf$/i, '')
+    .replace(/\.Meta\.JSON$/i, '')
+    .replace(/\.meta\.json$/i, '')
+    .replace(/\.json$/i, '')
+  return `${base || 'formular'}${s}`
+}
+
+/** Force the configured sidecar suffix onto a chosen save path. */
+export function ensureMetaJsonPath(filePath: string, suffix?: string): string {
+  const s = normalizeMetaSuffix(suffix)
+  if (new RegExp(`${escapeReg(s)}$`, 'i').test(filePath)) {
+    return filePath.replace(new RegExp(`${escapeReg(s)}$`, 'i'), s)
   }
-  if (/\.meta\.json$/i.test(filePath)) {
-    return filePath.replace(/\.meta\.json$/i, T2_META_SUFFIX)
-  }
-  if (/\.json$/i.test(filePath)) {
-    return filePath.replace(/\.json$/i, T2_META_SUFFIX)
-  }
-  return `${filePath}${T2_META_SUFFIX}`
+  if (/\.Meta\.JSON$/i.test(filePath)) return filePath.replace(/\.Meta\.JSON$/i, s)
+  if (/\.meta\.json$/i.test(filePath)) return filePath.replace(/\.meta\.json$/i, s)
+  if (/\.json$/i.test(filePath)) return filePath.replace(/\.json$/i, s)
+  return `${filePath}${s}`
+}
+
+function escapeReg(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 /** Sidecar T2med imports under Vorlagenzusatzdaten. */

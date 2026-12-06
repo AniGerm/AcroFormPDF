@@ -16,7 +16,8 @@ const SHORTCUTS: [string, string][] = [
   ['Pfeiltasten', 'Markiertes Feld 1 pt verschieben'],
   ['Shift+Pfeiltasten', 'Markiertes Feld um Rastergröße verschieben'],
   ['Enter / Shift+Enter', 'Nächster / vorheriger Suchtreffer'],
-  ['Delete', 'Auswahl löschen'],
+  ['Delete / Backspace', 'Auswahl löschen (auch im Favoriten-Tab)'],
+  ['Rechtsklick', 'Kontextmenü: Eigenschaften, Kopieren, Löschen'],
   ['Ctrl/Cmd+= / -', 'Zoom'],
   ['Hilfe → Befüllen-Demo', 'Öffnet ein Testformular zum Üben von Befüllen'],
 ]
