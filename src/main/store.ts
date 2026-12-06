@@ -40,6 +40,9 @@ export function loadSettings(): AppSettings {
     settings.t2MetaSuffix = '_meta.json'
   }
   if (!settings.t2MetaSuffix) settings.t2MetaSuffix = DEFAULT_SETTINGS.t2MetaSuffix
+  if (typeof settings.showFieldHints !== 'boolean') {
+    settings.showFieldHints = DEFAULT_SETTINGS.showFieldHints
+  }
   return settings
 }
 

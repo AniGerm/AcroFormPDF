@@ -46,6 +46,8 @@ interface Props {
   snapToGrid: boolean
   gridSize: number
   authorName: string
+  /** Light field-name hints in empty widgets (not written into the PDF). */
+  showFieldHints?: boolean
   scrollToPage: number | null
   searchHits?: SearchHit[]
   activeSearchIndex?: number
@@ -174,6 +176,7 @@ export default function PdfCanvas({
   snapToGrid,
   gridSize,
   authorName,
+  showFieldHints = true,
   scrollToPage,
   searchHits = [],
   activeSearchIndex = -1,
@@ -765,7 +768,7 @@ export default function PdfCanvas({
 
   const pages = Array.from({ length: pageCount || pageSizes.length }, (_, i) => i)
 
-  const renderAnn = (a: Annotation, pageW: number, pageH: number) => {
+  const renderAnn = (a: Annotation, pageH: number) => {
     const screen = pdfRectToScreen(a.rect, pageH, zoom)
     const selected = selectedAnnotationId === a.id
     const type = a.type
@@ -784,8 +787,9 @@ export default function PdfCanvas({
     } else if (type === 'strike') {
       style.background = `linear-gradient(transparent 45%, ${a.color} 45%, ${a.color} 55%, transparent 55%)`
     } else if (type === 'rect' || type === 'ellipse' || type === 'arrow') {
-      style.background = 'transparent'
-      style.border = `2px solid ${a.color}`
+      style.background = `${a.color}22`
+      style.border = `${Math.max(2, a.strokeWidth)}px solid ${a.color}`
+      style.boxShadow = `0 0 0 1px ${a.color}55`
       if (type === 'ellipse') style.borderRadius = '50%'
       if (type === 'arrow') style.color = a.color
     } else if (type === 'stamp') {
@@ -796,7 +800,8 @@ export default function PdfCanvas({
       style.fontSize = 11
     } else if (type === 'ink') {
       style.background = 'transparent'
-      style.border = selected ? '1px dashed rgba(0,0,0,0.2)' : 'none'
+      style.border = selected ? '1px dashed rgba(0,0,0,0.25)' : 'none'
+      style.overflow = 'visible'
     }
 
     const label =
@@ -825,23 +830,26 @@ export default function PdfCanvas({
       >
         {type === 'ink' && a.points.length > 1 && (
           <svg
+            width={Math.max(1, screen.width)}
+            height={Math.max(1, screen.height)}
             style={{
               position: 'absolute',
-              left: -screen.left,
-              top: -screen.top,
-              width: pageW,
-              height: pageH * zoom,
+              left: 0,
+              top: 0,
+              overflow: 'visible',
               pointerEvents: 'none',
             }}
           >
             <polyline
               fill="none"
               stroke={a.color}
-              strokeWidth={a.strokeWidth}
+              strokeWidth={Math.max(1.5, a.strokeWidth)}
+              strokeLinecap="round"
+              strokeLinejoin="round"
               points={a.points
                 .map((p) => {
                   const s = pdfPointToScreen(p, pageH, zoom)
-                  return `${s.x},${s.y}`
+                  return `${s.x - screen.left},${s.y - screen.top}`
                 })
                 .join(' ')}
             />
@@ -935,7 +943,7 @@ export default function PdfCanvas({
               })}
               {annotations
                 .filter((a) => a.pageIndex === i)
-                .map((a) => renderAnn(a, w, size.height))}
+                .map((a) => renderAnn(a, size.height))}
               {fields
                 .filter((f) => f.pageIndex === i)
                 .map((f) => {
@@ -1091,15 +1099,16 @@ export default function PdfCanvas({
                                   ? '☑'
                                   : '☐'
                                 : f.value || ''
-                          const showPlaceholder =
-                            tool === 'fill' &&
+                          const isEmptyTextish =
                             (f.type === 'text' ||
                               f.type === 'dropdown' ||
                               f.type === 'listbox' ||
                               f.type === 'signature') &&
                             !fillValue
-                          const label = showPlaceholder
-                            ? '—'
+                          // Light name hint in the editor only — never written into the PDF / print.
+                          const showHint = showFieldHints && isEmptyTextish
+                          const label = showHint
+                            ? f.name
                             : tool === 'fill'
                               ? fillValue
                               : f.type === 'button'
@@ -1113,7 +1122,9 @@ export default function PdfCanvas({
                                       : f.name
                           return (
                             <span
-                              className={`field-label${tool === 'fill' ? ' value-only' : ''}${showPlaceholder ? ' placeholder' : ''}`}
+                              className={`field-label${tool === 'fill' ? ' value-only' : ''}${
+                                showHint ? ' hint' : ''
+                              }`}
                             >
                               {label}
                             </span>

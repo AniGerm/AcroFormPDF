@@ -17,6 +17,7 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
   const [grid, setGrid] = useState(settings.gridSize)
   const [author, setAuthor] = useState(settings.authorName)
   const [t2MetaSuffix, setT2MetaSuffix] = useState(settings.t2MetaSuffix || '_meta.json')
+  const [showFieldHints, setShowFieldHints] = useState(settings.showFieldHints !== false)
   const [version, setVersion] = useState('')
   const [update, setUpdate] = useState<UpdateStatus | null>(null)
   const [busy, setBusy] = useState(false)
@@ -31,6 +32,7 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
     setGrid(settings.gridSize)
     setAuthor(settings.authorName)
     setT2MetaSuffix(settings.t2MetaSuffix || '_meta.json')
+    setShowFieldHints(settings.showFieldHints !== false)
     setError(null)
     void (async () => {
       setVersion(await window.acroform.getVersion())
@@ -51,6 +53,7 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
       authorName: author,
       t2MetaSuffix:
         suffixRaw.startsWith('.') || suffixRaw.startsWith('_') ? suffixRaw : `.${suffixRaw}`,
+      showFieldHints,
     })
   }
 
@@ -137,6 +140,18 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
               as="span"
               label="Einrasten (Raster + Fanglinien)"
               help="Felder am Raster und an Kanten/Mitten anderer Felder ausrichten; gelbe Hilfslinien beim Verschieben."
+            />
+          </label>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={showFieldHints}
+              onChange={(e) => setShowFieldHints(e.target.checked)}
+            />
+            <FieldHelpLabel
+              as="span"
+              label="Feldnamen als Ausfüllhinweis"
+              help="Leere Felder zeigen den Namen hell/kursiv nur im Editor. Beim Speichern und Drucken erscheint der Hinweis nicht im PDF."
             />
           </label>
           <div className="form-row">

@@ -116,6 +116,8 @@ export interface AppSettings {
   fitMode: FitMode
   /** Filename suffix for T2med sidecar next to the PDF, e.g. `.json` or `.Meta.JSON`. */
   t2MetaSuffix: string
+  /** Show empty field names as light fill-in hints (editor only, not printed). */
+  showFieldHints: boolean
 }
 
 export type FitMode = 'custom' | 'width' | 'page'
@@ -130,6 +132,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   authorName: '',
   fitMode: 'custom',
   t2MetaSuffix: '_meta.json',
+  showFieldHints: true,
 }
 
 export const DEFAULT_FIELD: Omit<FormField, 'id' | 'name' | 'pageIndex' | 'rect'> = {

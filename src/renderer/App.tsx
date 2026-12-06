@@ -1141,6 +1141,7 @@ export default function App() {
                 snapToGrid={settings.snapToGrid}
                 gridSize={settings.gridSize}
                 authorName={settings.authorName}
+                showFieldHints={settings.showFieldHints !== false}
                 scrollToPage={scrollToPage}
                 searchHits={searchHits}
                 activeSearchIndex={activeSearchIndex}
