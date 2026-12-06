@@ -16,7 +16,7 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
   const [snap, setSnap] = useState(settings.snapToGrid)
   const [grid, setGrid] = useState(settings.gridSize)
   const [author, setAuthor] = useState(settings.authorName)
-  const [t2MetaSuffix, setT2MetaSuffix] = useState(settings.t2MetaSuffix || '.json')
+  const [t2MetaSuffix, setT2MetaSuffix] = useState(settings.t2MetaSuffix || '.meta.json')
   const [version, setVersion] = useState('')
   const [update, setUpdate] = useState<UpdateStatus | null>(null)
   const [busy, setBusy] = useState(false)
@@ -41,7 +41,7 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
   if (!open) return null
 
   async function persist() {
-    const suffixRaw = t2MetaSuffix.trim() || '.json'
+    const suffixRaw = t2MetaSuffix.trim() || '.meta.json'
     await onSave({
       githubRepo: repo.trim(),
       checkUpdatesOnStart: checkOnStart,
@@ -157,17 +157,18 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
             <FieldHelpLabel
               htmlFor="t2-suffix"
               label="T2med-Zuordnungsdatei (Endung)"
-              help="Dateiendung der Sidecar-Datei neben dem PDF. Hersteller-Vorlagen nutzen oft nur .json (Standard). Alternativen: .Meta.JSON oder .meta.json."
+              help="Dateiendung der Sidecar-Datei neben dem PDF. T2med-Hilfe verlangt „…meta.json“; der Dialog „Zusatzdaten laden“ filtert oft genau darauf (reine .json-Dateien erscheinen dann nicht)."
             />
             <input
               id="t2-suffix"
               value={t2MetaSuffix}
-              placeholder=".json"
+              placeholder=".meta.json"
               onChange={(e) => setT2MetaSuffix(e.target.value)}
             />
             <p className="muted-hint">
-              Beispiel: Formular.pdf → Formular{(t2MetaSuffix.trim() || '.json').startsWith('.')
-                ? t2MetaSuffix.trim() || '.json'
+              Beispiel: Formular.pdf → Formular
+              {(t2MetaSuffix.trim() || '.meta.json').startsWith('.')
+                ? t2MetaSuffix.trim() || '.meta.json'
                 : `.${t2MetaSuffix.trim()}`}
             </p>
           </div>

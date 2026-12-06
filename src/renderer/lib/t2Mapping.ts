@@ -82,7 +82,8 @@ export interface T2MetaDocument {
   Platzhalterzuordnungen: T2PlaceholderMapping[]
 }
 
-const DEFAULT_SUFFIX = '.json'
+/** Official T2med docs: file named „…meta.json“ (dialog filters often hide plain *.json). */
+const DEFAULT_SUFFIX = '.meta.json'
 
 /** Normalize user setting to a dotted suffix like `.json` or `.Meta.JSON`. */
 export function normalizeMetaSuffix(raw: string | undefined | null): string {

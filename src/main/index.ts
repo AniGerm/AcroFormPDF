@@ -160,7 +160,7 @@ function registerIpc(): void {
         throw new Error('Ungültiger PDF-Pfad')
       }
       if (typeof content !== 'string') throw new Error('Ungültige Zuordnung')
-      const raw = typeof suffix === 'string' && suffix.trim() ? suffix.trim() : '.json'
+      const raw = typeof suffix === 'string' && suffix.trim() ? suffix.trim() : '.meta.json'
       const s = raw.startsWith('.') ? raw : `.${raw}`
       const resolved = path.resolve(pdfPath)
       const metaPath = resolved.replace(/\.pdf$/i, s)
@@ -172,9 +172,9 @@ function registerIpc(): void {
   ipcMain.handle(
     'export-t2-meta-dialog',
     async (_e, suggestedName: string, content: string, suffix?: string) => {
-      const raw = typeof suffix === 'string' && suffix.trim() ? suffix.trim() : '.json'
+      const raw = typeof suffix === 'string' && suffix.trim() ? suffix.trim() : '.meta.json'
       const s = raw.startsWith('.') ? raw : `.${raw}`
-      const ext = s.replace(/^\./, '') || 'json'
+      const ext = s.replace(/^\./, '') || 'meta.json'
       const result = await dialog.showSaveDialog(mainWindow!, {
         title: 'T2med-Zuordnung speichern',
         defaultPath: suggestedName || `Formular${s}`,
