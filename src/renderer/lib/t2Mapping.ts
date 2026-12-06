@@ -104,6 +104,30 @@ export function t2MetaPathForPdf(pdfPath: string, suffix?: string): string {
   return pdfPath.replace(/\.pdf$/i, s)
 }
 
+/** Basename without `.pdf`, e.g. `/a/Formular.pdf` → `Formular`. */
+export function pdfBaseName(pdfPath: string): string {
+  const leaf = pdfPath.split(/[/\\]/).pop() || 'formular.pdf'
+  return leaf.replace(/\.pdf$/i, '') || 'formular'
+}
+
+/**
+ * Meta beside PDF but in a dedicated subfolder so the JSON is not lost among
+ * other files: `/a/Formular.pdf` → `/a/Formular/Formular_meta.json`.
+ */
+export function t2MetaPathInSubdir(pdfPath: string, suffix?: string): string {
+  const s = normalizeMetaSuffix(suffix)
+  const base = pdfBaseName(pdfPath)
+  const dir = pdfPath.replace(/[/\\][^/\\]+$/, '')
+  const sep = pdfPath.includes('\\') && !pdfPath.includes('/') ? '\\' : '/'
+  const folder = dir ? `${dir}${sep}${base}` : base
+  return `${folder}${sep}${base}${s}`
+}
+
+/** ZIP next to PDF: `/a/Formular.pdf` → `/a/Formular.zip`. */
+export function t2ZipPathForPdf(pdfPath: string): string {
+  return pdfPath.replace(/\.pdf$/i, '.zip')
+}
+
 export function t2MetaSuggestedName(pdfName: string, suffix?: string): string {
   const s = normalizeMetaSuffix(suffix)
   const base = pdfName
@@ -114,6 +138,8 @@ export function t2MetaSuggestedName(pdfName: string, suffix?: string): string {
     .replace(/\.json$/i, '')
   return `${base || 'formular'}${s}`
 }
+
+export type SaveExportMode = 'pdf' | 'meta-subdir' | 'zip'
 
 /** Force the configured sidecar suffix onto a chosen save path. */
 export function ensureMetaJsonPath(filePath: string, suffix?: string): string {

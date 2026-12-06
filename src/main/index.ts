@@ -19,6 +19,7 @@ import {
 import { buildAppMenu } from './menu'
 import type { AppSettings, FavoriteField } from '../shared/types'
 import { dataUrlToBytes, isJpegDataUrl } from '../shared/dataUrl'
+import { buildZip } from './zipStore'
 
 app.setName('AcroForm PDF')
 
@@ -166,6 +167,46 @@ function registerIpc(): void {
       const metaPath = resolved.replace(/\.pdf$/i, s)
       fs.writeFileSync(metaPath, content, 'utf8')
       return metaPath
+    },
+  )
+
+  ipcMain.handle(
+    'write-meta-subdir',
+    async (_e, pdfPath: string, content: string, suffix?: string) => {
+      if (typeof pdfPath !== 'string' || !pdfPath.toLowerCase().endsWith('.pdf')) {
+        throw new Error('Ungültiger PDF-Pfad')
+      }
+      if (typeof content !== 'string') throw new Error('Ungültige Zuordnung')
+      const raw = typeof suffix === 'string' && suffix.trim() ? suffix.trim() : '_meta.json'
+      const s = raw.startsWith('.') || raw.startsWith('_') ? raw : `.${raw}`
+      const resolved = path.resolve(pdfPath)
+      const base = path.basename(resolved, path.extname(resolved))
+      const dir = path.join(path.dirname(resolved), base)
+      fs.mkdirSync(dir, { recursive: true })
+      const metaPath = path.join(dir, `${base}${s}`)
+      fs.writeFileSync(metaPath, content, 'utf8')
+      return metaPath
+    },
+  )
+
+  ipcMain.handle(
+    'write-t2-zip',
+    async (_e, pdfPath: string, pdfData: ArrayBuffer, metaContent: string, suffix?: string) => {
+      if (typeof pdfPath !== 'string' || !pdfPath.toLowerCase().endsWith('.pdf')) {
+        throw new Error('Ungültiger PDF-Pfad')
+      }
+      if (typeof metaContent !== 'string') throw new Error('Ungültige Zuordnung')
+      const raw = typeof suffix === 'string' && suffix.trim() ? suffix.trim() : '_meta.json'
+      const s = raw.startsWith('.') || raw.startsWith('_') ? raw : `.${raw}`
+      const resolved = path.resolve(pdfPath)
+      const base = path.basename(resolved, path.extname(resolved))
+      const zipPath = resolved.replace(/\.pdf$/i, '.zip')
+      const zip = buildZip([
+        { name: `${base}.pdf`, data: Buffer.from(pdfData) },
+        { name: `${base}${s}`, data: Buffer.from(metaContent, 'utf8') },
+      ])
+      fs.writeFileSync(zipPath, zip)
+      return zipPath
     },
   )
 

@@ -7,12 +7,14 @@ import SettingsModal from './components/SettingsModal'
 import DocTabs from './components/DocTabs'
 import NavPanel from './components/NavPanel'
 import ShortcutsModal from './components/ShortcutsModal'
+import SaveOptionsModal from './components/SaveOptionsModal'
 import { extractFields, evaluateCalculations, getPageSizes, writeDocument } from './lib/formIo'
 import {
   normalizeFieldsForPdf,
   t2MetaDocument,
   t2MetaJson,
   t2MetaSuggestedName,
+  type SaveExportMode,
 } from './lib/t2Mapping'
 import {
   applyValuesToFields,
@@ -85,6 +87,7 @@ export default function App() {
   const [favorites, setFavorites] = useState<FavoriteField[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [savePrompt, setSavePrompt] = useState<{ saveAs: boolean } | null>(null)
   const [navOpen, setNavOpen] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -195,8 +198,16 @@ export default function App() {
     return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
   }, [])
 
+  const requestSave = useCallback(
+    (saveAs: boolean) => {
+      if (!active) return
+      setSavePrompt({ saveAs })
+    },
+    [active],
+  )
+
   const save = useCallback(
-    async (saveAs: boolean) => {
+    async (saveAs: boolean, mode: SaveExportMode = 'pdf') => {
       if (!active) return
       setBusy(true)
       setError(null)
@@ -219,15 +230,22 @@ export default function App() {
           path = await window.acroform.savePdf(path, buffer)
         }
         if (!path) return
-        if (t2MetaDocument(fields).mapping.length > 0) {
+        const suffix = settings.t2MetaSuffix || '_meta.json'
+        const metaDoc = t2MetaDocument(fields)
+        if (mode !== 'pdf' && metaDoc.mapping.length > 0) {
           try {
-            await window.acroform.writeBesidePdf(
-              path,
-              t2MetaJson(fields),
-              settings.t2MetaSuffix || '_meta.json',
-            )
+            if (mode === 'meta-subdir') {
+              await window.acroform.writeMetaSubdir(path, t2MetaJson(fields), suffix)
+            } else if (mode === 'zip') {
+              await window.acroform.writeT2Zip(path, buffer.slice(0), t2MetaJson(fields), suffix)
+            }
           } catch (metaErr) {
-            console.warn('T2med-Zuordnung konnte nicht geschrieben werden:', metaErr)
+            console.warn('T2med-Export konnte nicht geschrieben werden:', metaErr)
+            setError(
+              metaErr instanceof Error
+                ? metaErr.message
+                : 'Zusatzdaten konnten nicht geschrieben werden',
+            )
           }
         }
         const fresh = buffer.slice(0)
@@ -363,10 +381,10 @@ export default function App() {
           void openFiles()
           break
         case 'save':
-          void save(false)
+          requestSave(false)
           break
         case 'save-as':
-          void save(true)
+          requestSave(true)
           break
         case 'close-tab':
           if (!activeId) break
@@ -806,7 +824,7 @@ export default function App() {
       openFiles,
       patchActive,
       replaceActiveBytes,
-      save,
+      requestSave,
       selectedAnnotationId,
       selectedIds,
       settings.darkMode,
@@ -939,7 +957,7 @@ export default function App() {
         canUndo={canUndo}
         canRedo={canRedo}
         onOpen={() => void openFiles()}
-        onSave={() => void save(false)}
+        onSave={() => requestSave(false)}
         onPrint={() => void handleMenu('print')}
         onUndo={() => void handleMenu('undo')}
         onRedo={() => void handleMenu('redo')}
@@ -1121,6 +1139,16 @@ export default function App() {
         onSave={async (partial) => setSettings(await window.acroform.saveSettings(partial))}
       />
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <SaveOptionsModal
+        open={!!savePrompt}
+        hasPlaceholders={t2MetaDocument(active?.fields ?? []).mapping.length > 0}
+        onCancel={() => setSavePrompt(null)}
+        onConfirm={(mode) => {
+          const as = savePrompt?.saveAs ?? false
+          setSavePrompt(null)
+          void save(as, mode)
+        }}
+      />
     </div>
   )
 }

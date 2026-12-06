@@ -7,7 +7,9 @@ import {
   normalizeFieldsForPdf,
   t2MetaDocument,
   t2MetaPathForPdf,
+  t2MetaPathInSubdir,
   t2MetaSuggestedName,
+  t2ZipPathForPdf,
 } from './t2Mapping'
 
 function field(
@@ -74,6 +76,8 @@ describe('T2med Feldnamen', () => {
     ])
     expect(t2MetaPathForPdf('/tmp/Formular.pdf')).toBe('/tmp/Formular_meta.json')
     expect(t2MetaPathForPdf('/tmp/Formular.pdf', '.json')).toBe('/tmp/Formular.json')
+    expect(t2MetaPathInSubdir('/tmp/Formular.pdf')).toBe('/tmp/Formular/Formular_meta.json')
+    expect(t2ZipPathForPdf('/tmp/Formular.pdf')).toBe('/tmp/Formular.zip')
     expect(t2MetaSuggestedName('Formular.pdf')).toBe('Formular_meta.json')
     expect(ensureMetaJsonPath('/tmp/x.json')).toBe('/tmp/x_meta.json')
     expect(ensureMetaJsonPath('/tmp/x.json', '.json')).toBe('/tmp/x.json')

@@ -5,7 +5,7 @@ interface Props {
 
 const SHORTCUTS: [string, string][] = [
   ['Ctrl/Cmd+O', 'Öffnen'],
-  ['Ctrl/Cmd+S', 'Speichern'],
+  ['Ctrl/Cmd+S', 'Speichern (Dialog: PDF / Meta-Ordner / ZIP)'],
   ['Ctrl/Cmd+Shift+S', 'Speichern unter'],
   ['Ctrl/Cmd+P', 'Drucken'],
   ['Ctrl/Cmd+W', 'Tab schließen'],
