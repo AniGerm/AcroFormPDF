@@ -5,6 +5,11 @@ export interface PageLineGrid {
   xs: number[]
   /** Sorted unique Y positions of horizontal lines (PDF user space). */
   ys: number[]
+  /**
+   * Compact filled rectangles that look like table/input cells
+   * (zebra rows, cell backgrounds). Best source for auto-suggest.
+   */
+  cellFills: PdfRect[]
 }
 
 const IDENTITY: number[] = [1, 0, 0, 1, 0, 0]
@@ -49,6 +54,66 @@ function pushUnique(sorted: number[], value: number, tol: number): void {
   sorted.sort((a, b) => a - b)
 }
 
+/** Merge nearby line positions (double/triple table rules) into midpoints. */
+export function clusterPositions(sorted: number[], tol = 3.25): number[] {
+  if (sorted.length === 0) return []
+  const out: number[] = []
+  let group: number[] = [sorted[0]!]
+  for (let i = 1; i < sorted.length; i++) {
+    const v = sorted[i]!
+    if (v - group[group.length - 1]! <= tol) {
+      group.push(v)
+    } else {
+      out.push(group.reduce((a, b) => a + b, 0) / group.length)
+      group = [v]
+    }
+  }
+  out.push(group.reduce((a, b) => a + b, 0) / group.length)
+  return out
+}
+
+function rectArea(r: PdfRect): number {
+  return Math.max(0, r.width) * Math.max(0, r.height)
+}
+
+function rectsOverlap(a: PdfRect, b: PdfRect, pad = 0): boolean {
+  return !(
+    a.x + a.width + pad <= b.x ||
+    b.x + b.width + pad <= a.x ||
+    a.y + a.height + pad <= b.y ||
+    b.y + b.height + pad <= a.y
+  )
+}
+
+function containsPoint(r: PdfRect, x: number, y: number): boolean {
+  return x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height
+}
+
+function insetRect(r: PdfRect, inset: number): PdfRect {
+  const pad = Math.max(0, inset)
+  return {
+    x: r.x + pad,
+    y: r.y + pad,
+    width: Math.max(4, r.width - pad * 2),
+    height: Math.max(4, r.height - pad * 2),
+  }
+}
+
+/**
+ * Prefer the smaller (inner) fill when zebra + border boxes overlap.
+ */
+export function dedupeCellFills(fills: PdfRect[]): PdfRect[] {
+  const sorted = [...fills].sort((a, b) => rectArea(a) - rectArea(b))
+  const kept: PdfRect[] = []
+  for (const f of sorted) {
+    const cx = f.x + f.width / 2
+    const cy = f.y + f.height / 2
+    if (kept.some((k) => containsPoint(k, cx, cy) || rectsOverlap(k, f))) continue
+    kept.push(f)
+  }
+  return kept
+}
+
 export interface PdfjsOpsLike {
   save: number
   restore: number
@@ -60,7 +125,7 @@ export interface PdfjsOpsLike {
 }
 
 /**
- * Collect horizontal/vertical ruling lines from a pdf.js operator list.
+ * Collect horizontal/vertical ruling lines and cell-like fills from a pdf.js operator list.
  * Only thin strokes/rects count as table rules (not filled cell boxes).
  */
 export function extractLineGrid(
@@ -68,12 +133,14 @@ export function extractLineGrid(
   argsArray: unknown[],
   OPS: PdfjsOpsLike,
   pageSize: { width: number; height: number },
-  opts?: { lineTol?: number; mergeTol?: number },
+  opts?: { lineTol?: number; mergeTol?: number; clusterTol?: number },
 ): PageLineGrid {
   const lineTol = opts?.lineTol ?? 1.75
   const mergeTol = opts?.mergeTol ?? 1.25
+  const clusterTol = opts?.clusterTol ?? 5.5
   const xs: number[] = []
   const ys: number[] = []
+  const cellFills: PdfRect[] = []
   const stack: number[][] = []
   let ctm = IDENTITY.slice()
 
@@ -106,15 +173,16 @@ export function extractLineGrid(
       addH(r.y + r.height)
       return
     }
-    // Compact row/cell fills: only left/right edges (height looks like a table row).
+    // Compact row/cell fills: edges + candidate for auto-suggest / snap.
     if (
       r.height >= 8 &&
-      r.height <= 36 &&
+      r.height <= 40 &&
       r.width >= 20 &&
       r.width < pageSize.width * 0.9
     ) {
       addV(r.x)
       addV(r.x + r.width)
+      cellFills.push(r)
     }
   }
 
@@ -175,7 +243,11 @@ export function extractLineGrid(
     }
   }
 
-  return { xs, ys }
+  return {
+    xs: clusterPositions(xs, clusterTol),
+    ys: clusterPositions(ys, clusterTol),
+    cellFills: dedupeCellFills(cellFills),
+  }
 }
 
 export interface FitCellOptions {
@@ -190,17 +262,28 @@ export interface FitCellOptions {
   maxSizeRatio?: number
 }
 
-/**
- * Fit `rect` into the table cell under its center, with a small inset.
- * Returns null if no sensible enclosing cell is found.
- */
-export function fitRectToCell(
+function fitFromFills(rect: PdfRect, fills: PdfRect[], inset: number): PdfRect | null {
+  if (!fills.length) return null
+  const cx = rect.x + Math.max(rect.width, 1) / 2
+  const cy = rect.y + Math.max(rect.height, 1) / 2
+  let best: PdfRect | null = null
+  let bestArea = Infinity
+  for (const f of fills) {
+    if (!containsPoint(f, cx, cy)) continue
+    const area = rectArea(f)
+    if (area < bestArea) {
+      bestArea = area
+      best = f
+    }
+  }
+  return best ? insetRect(best, inset) : null
+}
+
+function fitFromLines(
   rect: PdfRect,
   grid: PageLineGrid,
-  insetOrOpts: number | FitCellOptions = 1.5,
+  opts: FitCellOptions,
 ): PdfRect | null {
-  const opts: FitCellOptions =
-    typeof insetOrOpts === 'number' ? { inset: insetOrOpts } : insetOrOpts
   const inset = opts.inset ?? 1.5
   const maxCellWidth = opts.maxCellWidth ?? 280
   const maxCellHeight = opts.maxCellHeight ?? 48
@@ -227,17 +310,127 @@ export function fitRectToCell(
   if (!Number.isFinite(bottom) || !Number.isFinite(top) || top - bottom < 6) return null
   if (right - left > maxCellWidth || top - bottom > maxCellHeight) return null
 
-  const pad = Math.max(0, inset)
-  const x = left + pad
-  const y = bottom + pad
-  const width = Math.max(4, right - left - pad * 2)
-  const height = Math.max(4, top - bottom - pad * 2)
+  const fitted = insetRect(
+    { x: left, y: bottom, width: right - left, height: top - bottom },
+    inset,
+  )
 
   const drawnTiny = rect.width < 36 || rect.height < 12
   if (!drawnTiny) {
-    if (width > rect.width * maxSizeRatio || height > rect.height * maxSizeRatio) return null
-    if (width < rect.width / maxSizeRatio || height < rect.height / maxSizeRatio) return null
+    if (fitted.width > rect.width * maxSizeRatio || fitted.height > rect.height * maxSizeRatio)
+      return null
+    if (fitted.width < rect.width / maxSizeRatio || fitted.height < rect.height / maxSizeRatio)
+      return null
   }
 
-  return { x, y, width, height }
+  return fitted
+}
+
+/**
+ * Fit `rect` into the table cell under its center, with a small inset.
+ * Prefers filled cell backgrounds, then ruling-line grid.
+ */
+export function fitRectToCell(
+  rect: PdfRect,
+  grid: PageLineGrid,
+  insetOrOpts: number | FitCellOptions = 1.5,
+): PdfRect | null {
+  const opts: FitCellOptions =
+    typeof insetOrOpts === 'number' ? { inset: insetOrOpts } : insetOrOpts
+  const inset = opts.inset ?? 1.5
+  const maxCellWidth = opts.maxCellWidth ?? 280
+  const maxCellHeight = opts.maxCellHeight ?? 48
+  const maxSizeRatio = opts.maxSizeRatio ?? 2.2
+
+  const fromFill = fitFromFills(rect, grid.cellFills ?? [], inset)
+  if (fromFill) {
+    if (fromFill.width > maxCellWidth || fromFill.height > maxCellHeight) {
+      // fall through to lines
+    } else {
+      const drawnTiny = rect.width < 36 || rect.height < 12
+      if (
+        drawnTiny ||
+        (fromFill.width <= rect.width * maxSizeRatio &&
+          fromFill.height <= rect.height * maxSizeRatio &&
+          fromFill.width >= rect.width / maxSizeRatio &&
+          fromFill.height >= rect.height / maxSizeRatio)
+      ) {
+        return fromFill
+      }
+    }
+  }
+
+  return fitFromLines(rect, grid, opts)
+}
+
+export interface SuggestCellsOptions {
+  inset?: number
+  minWidth?: number
+  maxWidth?: number
+  minHeight?: number
+  maxHeight?: number
+  /** Skip candidates whose center lies inside an existing field. */
+  existing?: PdfRect[]
+}
+
+/**
+ * Propose empty input cells for form-field auto-placement.
+ * Uses cell fills first; falls back to line-grid rectangles.
+ */
+export function suggestEmptyCells(
+  grid: PageLineGrid,
+  opts: SuggestCellsOptions = {},
+): PdfRect[] {
+  const inset = opts.inset ?? 1.25
+  const minWidth = opts.minWidth ?? 22
+  const maxWidth = opts.maxWidth ?? 320
+  const minHeight = opts.minHeight ?? 10
+  const maxHeight = opts.maxHeight ?? 36
+  const existing = opts.existing ?? []
+
+  const isFree = (r: PdfRect) => {
+    const cx = r.x + r.width / 2
+    const cy = r.y + r.height / 2
+    return !existing.some((e) => containsPoint(e, cx, cy) || rectsOverlap(e, r, -2))
+  }
+
+  const sizeOk = (r: PdfRect) =>
+    r.width >= minWidth &&
+    r.width <= maxWidth &&
+    r.height >= minHeight &&
+    r.height <= maxHeight
+
+  const fromFills = (grid.cellFills ?? [])
+    .filter(sizeOk)
+    .filter((f) => {
+      // Skip likely header rows: many wide-ish tall cells on one band.
+      if (f.height <= 24) return true
+      const siblings = (grid.cellFills ?? []).filter(
+        (o) => Math.abs(o.y - f.y) < 4 && Math.abs(o.height - f.height) < 4,
+      )
+      return siblings.length < 8
+    })
+    .map((f) => insetRect(f, inset))
+    .filter(isFree)
+
+  if (fromFills.length > 0) {
+    return fromFills.sort((a, b) => b.y - a.y || a.x - b.x)
+  }
+
+  const fromLines: PdfRect[] = []
+  for (let i = 0; i < grid.xs.length - 1; i++) {
+    for (let j = 0; j < grid.ys.length - 1; j++) {
+      const cell = {
+        x: grid.xs[i]!,
+        y: grid.ys[j]!,
+        width: grid.xs[i + 1]! - grid.xs[i]!,
+        height: grid.ys[j + 1]! - grid.ys[j]!,
+      }
+      if (!sizeOk(cell)) continue
+      const insetted = insetRect(cell, inset)
+      if (!isFree(insetted)) continue
+      fromLines.push(insetted)
+    }
+  }
+  return fromLines.sort((a, b) => b.y - a.y || a.x - b.x)
 }

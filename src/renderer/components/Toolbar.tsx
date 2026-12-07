@@ -17,6 +17,7 @@ interface Props {
   onZoom: (zoom: number) => void
   onSettings: () => void
   onToggleNav: () => void
+  onAnalyze?: () => void
 }
 
 const TOOL_GROUPS: { id: ToolMode; label: string; title: string }[][] = [
@@ -66,6 +67,7 @@ export default function Toolbar(props: Props) {
     onZoom,
     onSettings,
     onToggleNav,
+    onAnalyze,
   } = props
 
   return (
@@ -88,6 +90,15 @@ export default function Toolbar(props: Props) {
           </button>
           <button type="button" className="tool-btn" onClick={onPrint} disabled={!canSave}>
             <span className="label">Drucken</span>
+          </button>
+          <button
+            type="button"
+            className="tool-btn"
+            onClick={onAnalyze}
+            disabled={!canSave}
+            title="Formular analysieren — Textfelder für leere Zellen vorschlagen (Strg+Umschalt+A)"
+          >
+            <span className="label">Analyse</span>
           </button>
         </div>
 

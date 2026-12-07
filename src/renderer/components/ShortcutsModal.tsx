@@ -12,6 +12,7 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl/Cmd+Z / Shift+Z', 'Rückgängig / Wiederholen'],
   ['Ctrl/Cmd+C / V', 'Feld kopieren / einfügen (gleiche Größe & Schrift)'],
   ['Ctrl/Cmd+D', 'Feld duplizieren'],
+  ['Ctrl/Cmd+Shift+A', 'Formular analysieren (Textfelder für leere Zellen vorschlagen)'],
   ['Ctrl/Cmd+F', 'Suchen'],
   ['Ctrl/Cmd+B', 'Navigation'],
   ['Pfeiltasten', 'Markiertes Feld 1 pt verschieben'],
@@ -19,7 +20,8 @@ const SHORTCUTS: [string, string][] = [
   ['Enter / Shift+Enter', 'Nächster / vorheriger Suchtreffer'],
   ['Delete / Backspace', 'Auswahl löschen (auch im Favoriten-Tab)'],
   ['Rechtsklick', 'Kontextmenü: Eigenschaften, Kopieren, Duplizieren, Einfügen, Löschen'],
-  ['Feld auf Tabelle zeichnen', 'Fängt an Zelllinien (mit kleinem Innenabstand)'],
+  ['Feld auf Tabelle zeichnen', 'Fängt an Zellhintergründen / Linien (mit Innenabstand)'],
+  ['Analyse-Button', 'Schlägt Textfelder für erkannte Tabellenzellen vor'],
   ['Ctrl/Cmd+= / -', 'Zoom'],
   ['Hilfe → Befüllen-Demo', 'Öffnet ein Testformular zum Üben von Befüllen'],
 ]

@@ -10,7 +10,12 @@ import * as pdfjs from 'pdfjs-dist'
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { pdfRectToScreen, screenRectToPdf } from '../lib/coords'
 import { snapFieldPlacement, type SnapGuide } from '../lib/fieldSnap'
-import { extractLineGrid, fitRectToCell, type PageLineGrid } from '../lib/pageGeometry'
+import {
+  extractLineGrid,
+  fitRectToCell,
+  suggestEmptyCells,
+  type PageLineGrid,
+} from '../lib/pageGeometry'
 import { normalizeFieldsForPdf } from '../lib/t2Mapping'
 import type {
   Annotation,
@@ -67,6 +72,12 @@ interface Props {
   onDuplicateSelected?: () => void
   onShowFieldProps?: () => void
   onShowAnnProps?: () => void
+  /** Bump to run form-cell analysis on the focused page. */
+  analyzeRequestId?: number
+  analyzePageIndex?: number
+  fieldSuggestions?: { pageIndex: number; rect: PdfRect }[]
+  onFieldSuggestions?: (suggestions: { pageIndex: number; rect: PdfRect }[]) => void
+  onToggleSuggestion?: (index: number) => void
 }
 
 interface CtxMenu {
@@ -198,8 +209,14 @@ export default function PdfCanvas({
   onDuplicateSelected,
   onShowFieldProps,
   onShowAnnProps,
+  analyzeRequestId = 0,
+  analyzePageIndex = 0,
+  fieldSuggestions = [],
+  onFieldSuggestions,
+  onToggleSuggestion,
 }: Props) {
   const [pageCount, setPageCount] = useState(0)
+  const [gridsVersion, setGridsVersion] = useState(0)
   const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([])
   const pageRefs = useRef<(HTMLDivElement | null)[]>([])
   const lineGridsRef = useRef<PageLineGrid[]>([])
@@ -287,10 +304,13 @@ export default function PdfCanvas({
               height: baseViewport.height,
             })
           } catch {
-            grids[i - 1] = { xs: [], ys: [] }
+            grids[i - 1] = { xs: [], ys: [], cellFills: [] }
           }
         }
-        if (!cancelled) lineGridsRef.current = grids
+        if (!cancelled) {
+          lineGridsRef.current = grids
+          setGridsVersion((v) => v + 1)
+        }
       } catch (err) {
         console.warn('PDF-Seite konnte nicht gerendert werden:', err)
       }
@@ -299,6 +319,20 @@ export default function PdfCanvas({
       cancelled = true
     }
   }, [data, zoom])
+
+  useEffect(() => {
+    if (!analyzeRequestId || !onFieldSuggestions) return
+    const grid = lineGridsRef.current[analyzePageIndex]
+    if (!grid || (grid.xs.length < 2 && (grid.cellFills?.length ?? 0) < 1)) {
+      // Grid still loading — gridsVersion bump will retry.
+      return
+    }
+    const existing = fieldsRef.current
+      .filter((f) => f.pageIndex === analyzePageIndex)
+      .map((f) => f.rect)
+    const cells = suggestEmptyCells(grid, { existing })
+    onFieldSuggestions(cells.map((rect) => ({ pageIndex: analyzePageIndex, rect })))
+  }, [analyzeRequestId, analyzePageIndex, onFieldSuggestions, gridsVersion])
 
   useEffect(() => {
     if (scrollToPage == null) return
@@ -1212,6 +1246,30 @@ export default function PdfCanvas({
                           />
                         ))}
                     </div>
+                  )
+                })}
+              {fieldSuggestions
+                .map((s, idx) => ({ s, idx }))
+                .filter(({ s }) => s.pageIndex === i)
+                .map(({ s, idx }) => {
+                  const scr = pdfRectToScreen(s.rect, size.height, zoom)
+                  return (
+                    <button
+                      key={`sug-${idx}`}
+                      type="button"
+                      className="field-suggestion"
+                      title="Vorschlag — Klick zum Entfernen"
+                      style={{
+                        left: scr.left,
+                        top: scr.top,
+                        width: scr.width,
+                        height: scr.height,
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onToggleSuggestion?.(idx)
+                      }}
+                    />
                   )
                 })}
               {drawPreview && drawPreview.pageIndex === i && (

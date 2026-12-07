@@ -225,6 +225,7 @@ export type MenuAction =
   | 'copy'
   | 'paste'
   | 'duplicate'
+  | 'analyze-form'
   | 'select-all'
   | 'settings'
   | 'check-updates'

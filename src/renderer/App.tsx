@@ -41,6 +41,7 @@ import {
   DEFAULT_DOC_META,
   DEFAULT_FIELD,
   DEFAULT_SETTINGS,
+  defaultFieldName,
   fieldsToCsv,
   type Annotation,
   type AppSettings,
@@ -50,6 +51,7 @@ import {
   type FormField,
   type MenuAction,
   type PageSize,
+  type PdfRect,
   type SearchHit,
   type ToolMode,
 } from '../shared/types'
@@ -122,7 +124,12 @@ export default function App() {
   const [scrollToPage, setScrollToPage] = useState<number | null>(null)
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
+  const [analyzeRequestId, setAnalyzeRequestId] = useState(0)
+  const [fieldSuggestions, setFieldSuggestions] = useState<
+    { pageIndex: number; rect: PdfRect }[]
+  >([])
   const findFocusRef = useRef(false)
+  const lastEditShortcutAt = useRef(0)
 
   const active = useMemo(() => tabs.find((t) => t.id === activeId) ?? null, [tabs, activeId])
 
@@ -510,6 +517,16 @@ export default function App() {
 
   const handleMenu = useCallback(
     async (action: MenuAction) => {
+      if (
+        action === 'copy' ||
+        action === 'paste' ||
+        action === 'duplicate' ||
+        action === 'analyze-form'
+      ) {
+        const now = Date.now()
+        if (now - lastEditShortcutAt.current < 40) return
+        lastEditShortcutAt.current = now
+      }
       switch (action) {
         case 'open':
           void openFiles()
@@ -832,6 +849,11 @@ export default function App() {
           setSelectedAnnotationId(null)
           break
         }
+        case 'analyze-form':
+          if (!active) break
+          setTool('select')
+          setAnalyzeRequestId((n) => n + 1)
+          break
         case 'select-all':
           if (!active) break
           setSelectedIds(active.fields.map((f) => f.id))
@@ -1001,28 +1023,47 @@ export default function App() {
   useEffect(() => window.acroform.onMenuAction((a) => void handleMenu(a)), [handleMenu])
 
   useEffect(() => {
+    const isTypingTarget = (target: HTMLElement | null) => {
+      if (!target) return false
+      const tag = target.tagName
+      return (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target.isContentEditable
+      )
+    }
+
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      const typing = isTypingTarget(target)
+      const mod = e.ctrlKey || e.metaKey
+
+      // Field clipboard: Chromium often eats Ctrl+C/V before the Electron menu.
+      if (mod && !e.altKey && !typing) {
+        const key = e.key.toLowerCase()
+        if (key === 'c' || key === 'v' || key === 'd' || (key === 'a' && e.shiftKey)) {
+          e.preventDefault()
+          if (key === 'c') void handleMenu('copy')
+          else if (key === 'v') void handleMenu('paste')
+          else if (key === 'd') void handleMenu('duplicate')
+          else void handleMenu('analyze-form')
+          return
+        }
+      }
+
       if (e.key !== 'Delete' && e.key !== 'Backspace') return
       if (!selectedIds.length && !selectedAnnotationId) return
-      const target = e.target as HTMLElement | null
-      if (target) {
-        const tag = target.tagName
-        const typing =
-          tag === 'INPUT' ||
-          tag === 'TEXTAREA' ||
-          tag === 'SELECT' ||
-          target.isContentEditable
-        if (typing) {
-          // Allow Del while Favoriten-Suche focused; block only in property editors / canvas inputs.
-          const inFieldEditor =
-            !!target.closest('.form-grid') ||
-            !!target.closest('.field-input') ||
-            !!target.closest('.options-table')
-          if (inFieldEditor) return
-          if (tag === 'INPUT' || tag === 'TEXTAREA') {
-            const input = target as HTMLInputElement | HTMLTextAreaElement
-            if ((input.value ?? '').length > 0) return
-          }
+      if (typing && target) {
+        // Allow Del while Favoriten-Suche focused; block only in property editors / canvas inputs.
+        const inFieldEditor =
+          !!target.closest('.form-grid') ||
+          !!target.closest('.field-input') ||
+          !!target.closest('.options-table')
+        if (inFieldEditor) return
+        if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
+          const input = target as HTMLInputElement | HTMLTextAreaElement
+          if ((input.value ?? '').length > 0) return
         }
       }
       e.preventDefault()
@@ -1031,6 +1072,34 @@ export default function App() {
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [handleMenu, selectedAnnotationId, selectedIds.length])
+
+  const acceptFieldSuggestions = useCallback(() => {
+    if (!fieldSuggestions.length) return
+    const ids: string[] = []
+    patchActive((t) => {
+      const used = t.fields.map((f) => f.name)
+      const created = fieldSuggestions.map((s, i) => {
+        const id = createFieldId()
+        ids.push(id)
+        const name = defaultFieldName('text', used)
+        used.push(name)
+        return {
+          ...DEFAULT_FIELD,
+          id,
+          name,
+          type: 'text' as const,
+          pageIndex: s.pageIndex,
+          rect: s.rect,
+          tabOrder: t.fields.length + i + 1,
+        }
+      })
+      return { ...t, fields: [...t.fields, ...created], dirty: true }
+    })
+    setFieldSuggestions([])
+    setSelectedIds(ids)
+    setSelectedAnnotationId(null)
+    setTool('select')
+  }, [fieldSuggestions, patchActive])
 
   useEffect(() => {
     void window.acroform.saveSettings({ lastZoom: zoom })
@@ -1133,6 +1202,7 @@ export default function App() {
         onZoom={setZoom}
         onSettings={() => setSettingsOpen(true)}
         onToggleNav={() => setNavOpen((v) => !v)}
+        onAnalyze={() => void handleMenu('analyze-form')}
       />
 
       <DocTabs
@@ -1145,6 +1215,7 @@ export default function App() {
           setSearchHits([])
           setActiveSearchIndex(-1)
           setCurrentPage(0)
+          setFieldSuggestions([])
         }}
         onClose={(id) => {
           const doc = tabs.find((t) => t.id === id)
@@ -1219,6 +1290,20 @@ export default function App() {
                   <span className="status-pill warn">{error}</span>
                 </div>
               )}
+              {fieldSuggestions.length > 0 && (
+                <div className="suggest-bar">
+                  <span>
+                    {fieldSuggestions.length} leere Zellen erkannt — grüne Rahmen prüfen, dann
+                    übernehmen.
+                  </span>
+                  <button type="button" className="btn primary" onClick={acceptFieldSuggestions}>
+                    Alle übernehmen
+                  </button>
+                  <button type="button" className="btn" onClick={() => setFieldSuggestions([])}>
+                    Verwerfen
+                  </button>
+                </div>
+              )}
               <PdfCanvas
                 data={active.data}
                 pageSizes={active.pageSizes}
@@ -1250,6 +1335,13 @@ export default function App() {
                 onDuplicateSelected={() => void handleMenu('duplicate')}
                 onShowFieldProps={() => setSidebarTab('fields')}
                 onShowAnnProps={() => setSidebarTab('marks')}
+                analyzeRequestId={analyzeRequestId}
+                analyzePageIndex={currentPage}
+                fieldSuggestions={fieldSuggestions}
+                onFieldSuggestions={setFieldSuggestions}
+                onToggleSuggestion={(index) =>
+                  setFieldSuggestions((prev) => prev.filter((_, i) => i !== index))
+                }
               />
             </>
           )}

@@ -86,6 +86,8 @@ export function buildAppMenu(win: BrowserWindow | null): void {
           click: () => send('redo'),
         },
         { type: 'separator' },
+        // Accelerators for C/V/D are handled in renderer + before-input-event
+        // so Chromium does not swallow them on Linux.
         { label: 'Kopieren', accelerator: 'CmdOrCtrl+C', click: () => send('copy') },
         { label: 'Einfügen', accelerator: 'CmdOrCtrl+V', click: () => send('paste') },
         { label: 'Duplizieren', accelerator: 'CmdOrCtrl+D', click: () => send('duplicate') },
@@ -96,6 +98,11 @@ export function buildAppMenu(win: BrowserWindow | null): void {
           click: () => send('delete-selected'),
         },
         { type: 'separator' },
+        {
+          label: 'Formular analysieren…',
+          accelerator: 'CmdOrCtrl+Shift+A',
+          click: () => send('analyze-form'),
+        },
         { label: 'Suchen…', accelerator: 'CmdOrCtrl+F', click: () => send('find') },
       ],
     },

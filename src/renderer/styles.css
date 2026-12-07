@@ -513,6 +513,36 @@ html[data-theme='dark'] .help-label-tip {
   color: #1d1d1f;
 }
 
+.suggest-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(46, 160, 67, 0.12);
+  border: 1px solid rgba(46, 160, 67, 0.35);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.field-suggestion {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 1.5px dashed rgba(46, 160, 67, 0.85);
+  background: rgba(46, 160, 67, 0.14);
+  border-radius: 3px;
+  cursor: pointer;
+  z-index: 3;
+}
+
+.field-suggestion:hover {
+  background: rgba(46, 160, 67, 0.28);
+  border-style: solid;
+}
+
 .field-box {
   position: absolute;
   border: 1.5px dashed rgba(0, 113, 227, 0.55);
