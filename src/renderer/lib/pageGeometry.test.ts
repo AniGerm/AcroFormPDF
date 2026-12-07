@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 import {
+  cellLooksLabeled,
   clusterPositions,
   extractLineGrid,
   fitRectToCell,
@@ -71,6 +72,29 @@ describe('pageGeometry', () => {
     const suggestions = suggestEmptyCells(grid, {
       existing: [{ x: 50, y: 100, width: 60, height: 16 }],
       inset: 1,
+    })
+    expect(suggestions).toHaveLength(1)
+    expect(suggestions[0]!.x).toBeCloseTo(121, 0)
+  })
+
+  it('suggestEmptyCells skips cells with header text', () => {
+    const grid = {
+      xs: [],
+      ys: [],
+      cellFills: [
+        { x: 50, y: 100, width: 60, height: 16 },
+        { x: 120, y: 100, width: 60, height: 16 },
+      ],
+    }
+    expect(
+      cellLooksLabeled(
+        { x: 50, y: 100, width: 60, height: 16 },
+        [{ x: 55, y: 102, width: 40, height: 10, text: 'Datum' }],
+      ),
+    ).toBe(true)
+    const suggestions = suggestEmptyCells(grid, {
+      inset: 1,
+      labeledTexts: [{ x: 55, y: 102, width: 40, height: 10, text: 'Datum' }],
     })
     expect(suggestions).toHaveLength(1)
     expect(suggestions[0]!.x).toBeCloseTo(121, 0)

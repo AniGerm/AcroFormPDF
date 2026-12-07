@@ -9,6 +9,7 @@ import type {
 } from '../../shared/types'
 import { createFieldId } from '../../shared/types'
 import FieldHelpLabel from './FieldHelpLabel'
+import PlaceholderSuggestInput from './PlaceholderSuggestInput'
 import RichValueEditor from './RichValueEditor'
 import {
   catalogDisplayName,
@@ -113,8 +114,9 @@ export default function Sidebar(props: Props) {
       exportValue: selected.exportValue,
       required: selected.required,
       tooltip: selected.tooltip,
+      placeholder: selected.placeholder,
       format: selected.format,
-      label: selected.tooltip || selected.name,
+      label: selected.tooltip || selected.placeholder || selected.name,
     }
     onFavoritesChange([fav, ...favorites.filter((f) => f.name !== fav.name)])
   }
@@ -210,14 +212,12 @@ export default function Sidebar(props: Props) {
                   <div className="form-row">
                     <FieldHelpLabel
                       label="Platzhalter"
-                      help="T2med-Platzhalter für Formular_meta.json neben dem PDF, z. B. ${Patient.nachname}. Format wie im T2med-ZIP-Export."
+                      help="T2med-Platzhalter für Formular_meta.json neben dem PDF, z. B. ${Patient.nachname}. Beim Tippen erscheinen Favoriten und Katalogtreffer."
                     />
-                    <input
+                    <PlaceholderSuggestInput
                       value={selected.placeholder ?? ''}
-                      placeholder="${Patient.nachname}"
-                      onChange={(e) =>
-                        onUpdateField(selected.id, { placeholder: e.target.value })
-                      }
+                      favorites={favorites}
+                      onChange={(placeholder) => onUpdateField(selected.id, { placeholder })}
                     />
                   </div>
                   <div className="form-row inline">

@@ -363,6 +363,14 @@ export function fitRectToCell(
   return fitFromLines(rect, grid, opts)
 }
 
+export interface LabeledText {
+  x: number
+  y: number
+  width: number
+  height: number
+  text: string
+}
+
 export interface SuggestCellsOptions {
   inset?: number
   minWidth?: number
@@ -371,6 +379,30 @@ export interface SuggestCellsOptions {
   maxHeight?: number
   /** Skip candidates whose center lies inside an existing field. */
   existing?: PdfRect[]
+  /**
+   * PDF text runs — cells that already contain visible labels (headers,
+   * column titles) are skipped so Analyse doesn't drop fields on them.
+   */
+  labeledTexts?: LabeledText[]
+}
+
+/** True when the cell looks like a label/header rather than an empty input. */
+export function cellLooksLabeled(cell: PdfRect, texts: LabeledText[]): boolean {
+  if (!texts.length) return false
+  let covered = 0
+  let letters = 0
+  for (const t of texts) {
+    const cx = t.x + t.width / 2
+    const cy = t.y + t.height / 2
+    if (!containsPoint(cell, cx, cy) && !rectsOverlap(cell, t, -1)) continue
+    const txt = t.text.replace(/\s+/g, '')
+    if (txt.length < 1) continue
+    letters += txt.length
+    covered += Math.min(rectArea(t), rectArea(cell))
+  }
+  if (letters >= 2) return true
+  if (covered >= rectArea(cell) * 0.18) return true
+  return false
 }
 
 /**
@@ -387,6 +419,7 @@ export function suggestEmptyCells(
   const minHeight = opts.minHeight ?? 10
   const maxHeight = opts.maxHeight ?? 36
   const existing = opts.existing ?? []
+  const labeledTexts = opts.labeledTexts ?? []
 
   const isFree = (r: PdfRect) => {
     const cx = r.x + r.width / 2
@@ -404,12 +437,13 @@ export function suggestEmptyCells(
     .filter(sizeOk)
     .filter((f) => {
       // Skip likely header rows: many wide-ish tall cells on one band.
-      if (f.height <= 24) return true
+      if (f.height <= 22) return true
       const siblings = (grid.cellFills ?? []).filter(
         (o) => Math.abs(o.y - f.y) < 4 && Math.abs(o.height - f.height) < 4,
       )
-      return siblings.length < 8
+      return siblings.length < 6
     })
+    .filter((f) => !cellLooksLabeled(f, labeledTexts))
     .map((f) => insetRect(f, inset))
     .filter(isFree)
 
@@ -427,6 +461,7 @@ export function suggestEmptyCells(
         height: grid.ys[j + 1]! - grid.ys[j]!,
       }
       if (!sizeOk(cell)) continue
+      if (cellLooksLabeled(cell, labeledTexts)) continue
       const insetted = insetRect(cell, inset)
       if (!isFree(insetted)) continue
       fromLines.push(insetted)

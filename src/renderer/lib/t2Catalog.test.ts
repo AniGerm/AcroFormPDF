@@ -5,9 +5,11 @@ import {
   catalogEntryToFavorite,
   filterCatalog,
   groupCatalog,
+  suggestPlaceholders,
   techInner,
   toKlarname,
 } from './t2Catalog'
+import type { FavoriteField } from '../../shared/types'
 
 describe('toKlarname', () => {
   it('bildet Klarnamen aus Feldpfaden', () => {
@@ -55,5 +57,19 @@ describe('T2_CATALOG', () => {
     expect(fav.label).toBe('Nachname')
     expect(fav.tooltip).toBe('Nachname')
     expect(fav.type).toBe('text')
+  })
+
+  it('suggestPlaceholders ranks favorites above catalog', () => {
+    const favs: FavoriteField[] = [
+      {
+        ...catalogEntryToFavorite(T2_CATALOG.find((x) => x.name === '${Patient.vorname}')!),
+        label: 'Mein Vorname',
+        placeholder: '${Patient.vorname}',
+      },
+    ]
+    const hits = suggestPlaceholders('vor', favs, { limit: 5 })
+    expect(hits[0]?.source).toBe('favorite')
+    expect(hits[0]?.placeholder).toBe('${Patient.vorname}')
+    expect(hits.some((h) => h.source === 'catalog')).toBe(true)
   })
 })

@@ -430,6 +430,65 @@ export function filterCatalog(
     .map((x) => x.e)
 }
 
+export interface PlaceholderSuggestion {
+  placeholder: string
+  label: string
+  source: 'favorite' | 'catalog'
+  score: number
+}
+
+/**
+ * Fuzzy suggestions for the field-tag (Platzhalter) input.
+ * Favorites with a placeholder rank above catalog hits.
+ */
+export function suggestPlaceholders(
+  query: string,
+  favorites: FavoriteField[],
+  opts?: { catalog?: T2CatalogEntry[]; limit?: number },
+): PlaceholderSuggestion[] {
+  const limit = opts?.limit ?? 12
+  const catalog = opts?.catalog ?? T2_CATALOG
+  const q = query.trim()
+  const out: PlaceholderSuggestion[] = []
+  const seen = new Set<string>()
+
+  const push = (s: PlaceholderSuggestion) => {
+    const key = s.placeholder.trim()
+    if (!key || seen.has(key)) return
+    seen.add(key)
+    out.push(s)
+  }
+
+  for (const fav of favorites) {
+    const ph = (fav.placeholder || '').trim()
+    if (!ph) continue
+    const label = (fav.label || fav.tooltip || fav.name || techLeaf(techInner(ph))).trim()
+    const base = q
+      ? fuzzyScore(q, label, ph, fav.name, fav.tooltip ?? '', techInner(ph))
+      : 40
+    if (base <= 0) continue
+    // Favorites win over equal catalog matches.
+    push({ placeholder: ph, label, source: 'favorite', score: base + 50 })
+  }
+
+  for (const e of catalog) {
+    const base = q
+      ? fuzzyScore(q, e.label, e.name, e.category, catalogDisplayName(e), techInner(e.name))
+      : e.section === 'Felder'
+        ? 8
+        : 2
+    if (base <= 0) continue
+    push({
+      placeholder: e.name,
+      label: e.label,
+      source: 'catalog',
+      score: base,
+    })
+  }
+
+  return out.sort((a, b) => b.score - a.score || a.label.localeCompare(b.label)).slice(0, limit)
+}
+
 export interface T2CatalogGroup {
   category: string
   section: T2Section

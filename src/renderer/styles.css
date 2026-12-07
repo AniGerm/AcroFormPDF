@@ -958,6 +958,85 @@ html[data-theme='dark'] .field-input.field-choice {
   gap: 10px;
 }
 
+.placeholder-suggest {
+  position: relative;
+}
+
+.placeholder-suggest-list {
+  position: absolute;
+  z-index: 40;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+  background: var(--panel, #fff);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+.placeholder-suggest-list button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto auto;
+  gap: 0 8px;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+  padding: 6px 8px;
+  cursor: pointer;
+  color: inherit;
+}
+
+.placeholder-suggest-list button.active,
+.placeholder-suggest-list button:hover {
+  background: rgba(0, 113, 227, 0.1);
+}
+
+.placeholder-suggest-list .ps-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.placeholder-suggest-list .ps-tech {
+  grid-column: 1;
+  font-size: 11px;
+  opacity: 0.65;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.placeholder-suggest-list .ps-badge {
+  grid-row: 1 / span 2;
+  align-self: center;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.placeholder-suggest-list .ps-badge.favorite {
+  background: rgba(255, 149, 0, 0.18);
+  color: #c93400;
+}
+
+html[data-theme='dark'] .placeholder-suggest-list {
+  background: #2c2c2e;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+html[data-theme='dark'] .placeholder-suggest-list .ps-badge.favorite {
+  color: #ffb340;
+}
+
 .form-row {
   display: grid;
   gap: 4px;
@@ -970,6 +1049,7 @@ html[data-theme='dark'] .field-input.field-choice {
 }
 
 .form-row input,
+.form-row .placeholder-suggest input,
 .form-row select,
 .form-row textarea {
   width: 100%;
@@ -983,6 +1063,7 @@ html[data-theme='dark'] .field-input.field-choice {
 }
 
 .form-row input:focus,
+.form-row .placeholder-suggest input:focus,
 .form-row select:focus,
 .form-row textarea:focus {
   border-color: var(--accent);
