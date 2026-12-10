@@ -10,6 +10,11 @@ export interface PageLineGrid {
    * (zebra rows, cell backgrounds). Best source for auto-suggest.
    */
   cellFills: PdfRect[]
+  /**
+   * Horizontal underline / rule segments with real width (PDF user space).
+   * Used for blank-line forms (e.g. Schengen) where input sits above the stroke.
+   */
+  underlines?: PdfRect[]
 }
 
 const IDENTITY: number[] = [1, 0, 0, 1, 0, 0]
@@ -141,6 +146,7 @@ export function extractLineGrid(
   const xs: number[] = []
   const ys: number[] = []
   const cellFills: PdfRect[] = []
+  const underlines: PdfRect[] = []
   const stack: number[][] = []
   let ctm = IDENTITY.slice()
 
@@ -151,6 +157,15 @@ export function extractLineGrid(
   const addH = (y: number) => {
     if (y < -2 || y > pageSize.height + 2) return
     pushUnique(ys, y, mergeTol)
+  }
+  const addUnderline = (r: PdfRect) => {
+    if (r.width < 24) return
+    underlines.push({
+      x: r.x,
+      y: r.y + r.height / 2,
+      width: r.width,
+      height: Math.max(r.height, 0.5),
+    })
   }
 
   const absorbRect = (r: PdfRect) => {
@@ -165,6 +180,7 @@ export function extractLineGrid(
       // Endpoints of horizontal rules often mark column boundaries.
       addV(r.x)
       addV(r.x + r.width)
+      addUnderline(r)
       return
     }
     if (thinV) {
@@ -232,8 +248,16 @@ export function extractLineGrid(
           ci += 2
           const dx = Math.abs(x2 - penX)
           const dy = Math.abs(y2 - penY)
-          if (dy <= lineTol && dx >= 12) addH((penY + y2) / 2)
-          else if (dx <= lineTol && dy >= 12) addV((penX + x2) / 2)
+          if (dy <= lineTol && dx >= 12) {
+            const yMid = (penY + y2) / 2
+            addH(yMid)
+            addUnderline({
+              x: Math.min(penX, x2),
+              y: yMid,
+              width: dx,
+              height: Math.max(dy, 0.5),
+            })
+          } else if (dx <= lineTol && dy >= 12) addV((penX + x2) / 2)
           penX = x2
           penY = y2
         } else {
@@ -247,6 +271,7 @@ export function extractLineGrid(
     xs: clusterPositions(xs, clusterTol),
     ys: clusterPositions(ys, clusterTol),
     cellFills: dedupeCellFills(cellFills),
+    underlines,
   }
 }
 
@@ -406,8 +431,77 @@ export function cellLooksLabeled(cell: PdfRect, texts: LabeledText[]): boolean {
 }
 
 /**
+ * Turn horizontal underline strokes into input rects sitting just above the line.
+ * Typical for Schengen-style blanks: write above the rule, "(Name)" below.
+ */
+export function suggestFromUnderlines(
+  underlines: PdfRect[],
+  opts: {
+    insetX?: number
+    fieldHeight?: number
+    minWidth?: number
+    maxWidth?: number
+    pageHeight?: number
+    existing?: PdfRect[]
+    labeledTexts?: LabeledText[]
+  } = {},
+): PdfRect[] {
+  const insetX = opts.insetX ?? 1
+  const fieldHeight = opts.fieldHeight ?? 14
+  const minWidth = opts.minWidth ?? 40
+  const maxWidth = opts.maxWidth ?? 520
+  const pageHeight = opts.pageHeight ?? 900
+  const existing = opts.existing ?? []
+  const labeledTexts = opts.labeledTexts ?? []
+
+  const isFree = (r: PdfRect) => {
+    const cx = r.x + r.width / 2
+    const cy = r.y + r.height / 2
+    return !existing.some((e) => containsPoint(e, cx, cy) || rectsOverlap(e, r, -2))
+  }
+
+  // Dedupe thin-rect + stroke duplicates of the same blank.
+  const sorted = [...underlines].sort((a, b) => b.y - a.y || a.x - b.x || b.width - a.width)
+  const kept: PdfRect[] = []
+  for (const u of sorted) {
+    if (
+      kept.some(
+        (k) =>
+          Math.abs(k.y - u.y) <= 2.5 &&
+          Math.abs(k.x - u.x) <= 4 &&
+          Math.abs(k.width - u.width) <= 8,
+      )
+    ) {
+      continue
+    }
+    kept.push(u)
+  }
+
+  const out: PdfRect[] = []
+  for (const u of kept) {
+    if (u.width < minWidth || u.width > maxWidth) continue
+    // Decorative page rules (header/footer bars spanning almost full width).
+    if (u.width > maxWidth * 0.92 && (u.y > pageHeight - 40 || u.y < 40)) continue
+
+    const rect: PdfRect = {
+      x: u.x + insetX,
+      // PDF y grows upward — field sits on top of the underline.
+      y: u.y + 0.75,
+      width: Math.max(8, u.width - insetX * 2),
+      height: fieldHeight,
+    }
+    // Only reject when text already sits in the blank (above the line), not
+    // for "(Name)" captions that live below the stroke.
+    if (cellLooksLabeled(rect, labeledTexts)) continue
+    if (!isFree(rect)) continue
+    out.push(rect)
+  }
+  return out
+}
+
+/**
  * Propose empty input cells for form-field auto-placement.
- * Uses cell fills first; falls back to line-grid rectangles.
+ * Prefers table cell fills; then underline blanks; then line-grid rectangles.
  */
 export function suggestEmptyCells(
   grid: PageLineGrid,
@@ -446,6 +540,26 @@ export function suggestEmptyCells(
     .filter((f) => !cellLooksLabeled(f, labeledTexts))
     .map((f) => insetRect(f, inset))
     .filter(isFree)
+
+  // Table forms: cell backgrounds are the most reliable source.
+  if (fromFills.length >= 3) {
+    return fromFills.sort((a, b) => b.y - a.y || a.x - b.x)
+  }
+
+  // Underline blanks (Schengen-style): write above the black rule.
+  const underlines = grid.underlines ?? []
+  if (underlines.length >= 3) {
+    const fromUnder = suggestFromUnderlines(underlines, {
+      existing,
+      labeledTexts,
+      minWidth: Math.max(40, minWidth),
+      maxWidth: Math.max(520, maxWidth),
+      pageHeight: grid.ys.length ? Math.max(...grid.ys) + 40 : 900,
+    })
+    if (fromUnder.length > 0) {
+      return fromUnder.sort((a, b) => b.y - a.y || a.x - b.x)
+    }
+  }
 
   if (fromFills.length > 0) {
     return fromFills.sort((a, b) => b.y - a.y || a.x - b.x)

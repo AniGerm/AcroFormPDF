@@ -8,6 +8,7 @@ import {
   extractLineGrid,
   fitRectToCell,
   suggestEmptyCells,
+  suggestFromUnderlines,
 } from './pageGeometry'
 
 describe('pageGeometry', () => {
@@ -75,6 +76,22 @@ describe('pageGeometry', () => {
     })
     expect(suggestions).toHaveLength(1)
     expect(suggestions[0]!.x).toBeCloseTo(121, 0)
+  })
+
+  it('suggestFromUnderlines places fields above the stroke', () => {
+    const blanks = suggestFromUnderlines(
+      [
+        { x: 100, y: 200, width: 150, height: 0.7 },
+        { x: 100, y: 200.5, width: 150, height: 0.7 }, // duplicate
+        { x: 280, y: 200, width: 120, height: 0.7 },
+      ],
+      {
+        labeledTexts: [{ x: 100, y: 185, width: 40, height: 10, text: '(Name)' }],
+      },
+    )
+    expect(blanks).toHaveLength(2)
+    expect(blanks[0]!.y).toBeGreaterThan(200)
+    expect(blanks[0]!.height).toBe(14)
   })
 
   it('suggestEmptyCells skips cells with header text', () => {
@@ -185,6 +202,48 @@ describe('pageGeometry', () => {
       expect(suggestions.length).toBeGreaterThan(40)
       const dayish = suggestions.filter((s) => s.width >= 35 && s.width <= 55)
       expect(dayish.length).toBeGreaterThan(20)
+    },
+  )
+
+  const schengen = resolve(__dirname, '../../../T2testdata/reise_scheng_formula.pdf')
+  it.skipIf(!existsSync(schengen))(
+    'suggestEmptyCells finds Schengen underline blanks',
+    async () => {
+      const data = new Uint8Array(readFileSync(schengen))
+      const pdf = await pdfjs.getDocument({
+        data,
+        useSystemFonts: true,
+        isEvalSupported: false,
+      }).promise
+      const page = await pdf.getPage(1)
+      const viewport = page.getViewport({ scale: 1 })
+      const opList = await page.getOperatorList()
+      const text = await page.getTextContent()
+      const grid = extractLineGrid(opList.fnArray, opList.argsArray, pdfjs.OPS, {
+        width: viewport.width,
+        height: viewport.height,
+      })
+      expect(grid.cellFills.length).toBe(0)
+      expect((grid.underlines ?? []).length).toBeGreaterThan(20)
+      const labeled = text.items
+        .map((item) => {
+          if (!('str' in item) || !item.str?.trim()) return null
+          const t = item.transform as number[]
+          const fh = Math.abs(Number(t[3]) || Number(t[0]) || 10)
+          return {
+            x: Number(t[4]),
+            y: Number(t[5]) - fh * 0.2,
+            width: Math.max(4, Number((item as { width?: number }).width) || item.str.length * fh * 0.5),
+            height: fh * 1.1,
+            text: item.str.trim(),
+          }
+        })
+        .filter((v): v is NonNullable<typeof v> => !!v)
+      const suggestions = suggestEmptyCells(grid, { labeledTexts: labeled })
+      // Underline blanks above black rules — Name/Vorname/etc.
+      expect(suggestions.length).toBeGreaterThan(15)
+      const nameish = suggestions.filter((s) => s.width >= 100 && s.width <= 220 && s.height <= 22)
+      expect(nameish.length).toBeGreaterThan(5)
     },
   )
 })

@@ -312,7 +312,7 @@ export default function PdfCanvas({
               height: baseViewport.height,
             })
           } catch {
-            grids[i - 1] = { xs: [], ys: [], cellFills: [] }
+            grids[i - 1] = { xs: [], ys: [], cellFills: [], underlines: [] }
           }
         }
         if (!cancelled) {
