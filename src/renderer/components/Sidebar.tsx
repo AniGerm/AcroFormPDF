@@ -15,7 +15,9 @@ import {
   catalogDisplayName,
   catalogEntryToFavorite,
   filterCatalog,
+  fuzzyScore,
   groupCatalog,
+  uniqueFieldName,
 } from '../lib/t2Catalog'
 import { cssFontFamily, normalizeTextStyle } from '../lib/textStyle'
 
@@ -79,6 +81,8 @@ export default function Sidebar(props: Props) {
   } = props
 
   const [catalogQuery, setCatalogQuery] = useState('')
+  const [formListOpen, setFormListOpen] = useState(false)
+  const [fieldListQuery, setFieldListQuery] = useState('')
   const selected = fields.find((f) => f.id === selectedIds[0]) ?? null
   const selectedAnn = annotations.find((a) => a.id === selectedAnnotationId) ?? null
   const textFields = fields.filter((f) => f.type === 'text')
@@ -95,6 +99,19 @@ export default function Sidebar(props: Props) {
       return hay.toLowerCase().includes(q.toLowerCase())
     })
   }, [favorites, catalogQuery])
+  const filteredFormFields = useMemo(() => {
+    const sorted = [...fields].sort((a, b) => a.tabOrder - b.tabOrder)
+    const q = fieldListQuery.trim()
+    if (!q) return sorted
+    return sorted
+      .map((f) => ({
+        f,
+        s: fuzzyScore(q, f.name, f.placeholder ?? '', f.tooltip, TYPE_LABEL[f.type] ?? f.type),
+      }))
+      .filter((x) => x.s > 0)
+      .sort((a, b) => b.s - a.s || a.f.tabOrder - b.f.tabOrder)
+      .map((x) => x.f)
+  }, [fields, fieldListQuery])
 
   function addFavorite() {
     if (!selected) return
@@ -151,47 +168,8 @@ export default function Sidebar(props: Props) {
                 Berechnungen neu anwenden
               </button>
             </div>
-            <FieldHelpLabel
-              as="h3"
-              label="Auf dem Formular"
-              help="Liste aller AcroForm-Felder auf dem PDF. Klick wählt ein Feld zum Bearbeiten."
-            />
-            {fields.length === 0 ? (
-              <p className="muted">Noch keine Felder.</p>
-            ) : (
-              <div className="field-list">
-                {[...fields]
-                  .sort((a, b) => a.tabOrder - b.tabOrder)
-                  .map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      className={`field-list-item${selectedIds.includes(f.id) ? ' selected' : ''}`}
-                      data-type={f.type}
-                      onClick={() => onSelect([f.id])}
-                      onContextMenu={(e) => {
-                        e.preventDefault()
-                        onSelect([f.id])
-                        if (window.confirm(`Feld „${f.name}“ löschen?`)) onDeleteSelected()
-                      }}
-                    >
-                      <span className="dot" />
-                      <span className="meta">
-                        <div className="name">
-                          {f.tabOrder}. {f.name}
-                          {f.required ? ' *' : ''}
-                        </div>
-                        <div className="sub">
-                          {TYPE_LABEL[f.type] || f.type} · S{f.pageIndex + 1}
-                          {f.value ? ` · ${f.value}` : ''}
-                        </div>
-                      </span>
-                    </button>
-                  ))}
-              </div>
-            )}
 
-            {selected && (
+            {selected ? (
               <>
                 <FieldHelpLabel
                   as="h3"
@@ -202,7 +180,7 @@ export default function Sidebar(props: Props) {
                   <div className="form-row">
                     <FieldHelpLabel
                       label="Feldname"
-                      help="Name im PDF, den T2med in der Feldliste anzeigt. Keinen Punkt verwenden: ein Punkt zerlegt das Feld, und Auswahlfelder verschwinden dann."
+                      help="Name im PDF, den T2med in der Feldliste anzeigt. Keinen Punkt verwenden: ein Punkt zerlegt das Feld, und Auswahlfelder verschwinden dann. Bekannte Platzhalter setzen den Namen automatisch (z. B. Nachname Patient)."
                     />
                     <input
                       value={selected.name}
@@ -212,12 +190,21 @@ export default function Sidebar(props: Props) {
                   <div className="form-row">
                     <FieldHelpLabel
                       label="Platzhalter"
-                      help="T2med-Platzhalter für Formular_meta.json neben dem PDF, z. B. ${Patient.nachname}. Beim Tippen erscheinen Favoriten und Katalogtreffer."
+                      help="T2med-Platzhalter für Formular_meta.json neben dem PDF, z. B. ${Patient.nachname}. Beim Tippen erscheinen Favoriten und Katalogtreffer; bekannte Tags setzen den Feldnamen."
                     />
                     <PlaceholderSuggestInput
                       value={selected.placeholder ?? ''}
                       favorites={favorites}
-                      onChange={(placeholder) => onUpdateField(selected.id, { placeholder })}
+                      onChange={(placeholder, meta) => {
+                        const patch: Partial<FormField> = { placeholder }
+                        if (meta?.fieldName) {
+                          const used = fields
+                            .filter((f) => f.id !== selected.id)
+                            .map((f) => f.name)
+                          patch.name = uniqueFieldName(meta.fieldName, used)
+                        }
+                        onUpdateField(selected.id, patch)
+                      }}
                     />
                   </div>
                   <div className="form-row inline">
@@ -640,7 +627,74 @@ export default function Sidebar(props: Props) {
                   </div>
                 </div>
               </>
+            ) : (
+              <p className="muted-hint">Feld auf dem PDF markieren, um Eigenschaften zu bearbeiten.</p>
             )}
+
+            <div className="form-list-panel">
+              <button
+                type="button"
+                className={`form-list-toggle${formListOpen ? ' open' : ''}`}
+                aria-expanded={formListOpen}
+                onClick={() => setFormListOpen((v) => !v)}
+                title="Liste aller Felder auf dem PDF ein- oder ausklappen"
+              >
+                <span className="form-list-chevron" aria-hidden>
+                  {formListOpen ? '▾' : '▸'}
+                </span>
+                <span className="form-list-title">Auf dem Formular</span>
+                <span className="form-list-count">{fields.length}</span>
+              </button>
+              {formListOpen && (
+                <div className="form-list-body">
+                  {fields.length === 0 ? (
+                    <p className="muted">Noch keine Felder.</p>
+                  ) : (
+                    <>
+                      <input
+                        className="form-list-search"
+                        value={fieldListQuery}
+                        onChange={(e) => setFieldListQuery(e.target.value)}
+                        placeholder="Felder suchen…"
+                        aria-label="Felder suchen"
+                      />
+                      <div className="field-list">
+                        {filteredFormFields.map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            className={`field-list-item${selectedIds.includes(f.id) ? ' selected' : ''}`}
+                            data-type={f.type}
+                            onClick={() => onSelect([f.id])}
+                            onContextMenu={(e) => {
+                              e.preventDefault()
+                              onSelect([f.id])
+                              if (window.confirm(`Feld „${f.name}“ löschen?`)) onDeleteSelected()
+                            }}
+                          >
+                            <span className="dot" />
+                            <span className="meta">
+                              <div className="name">
+                                {f.tabOrder}. {f.name}
+                                {f.required ? ' *' : ''}
+                              </div>
+                              <div className="sub">
+                                {TYPE_LABEL[f.type] || f.type} · S{f.pageIndex + 1}
+                                {f.placeholder ? ` · ${f.placeholder}` : ''}
+                                {f.value ? ` · ${f.value}` : ''}
+                              </div>
+                            </span>
+                          </button>
+                        ))}
+                        {filteredFormFields.length === 0 && (
+                          <p className="muted">Keine Treffer für „{fieldListQuery.trim()}“.</p>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           </>
         )}
 

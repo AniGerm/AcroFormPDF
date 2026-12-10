@@ -435,6 +435,51 @@ export interface PlaceholderSuggestion {
   label: string
   source: 'favorite' | 'catalog'
   score: number
+  /** Safe AcroForm field name (no dots), e.g. `Nachname Patient`. */
+  fieldName: string
+}
+
+/** Strip characters that break T2med/AcroForm field names (esp. `.`). */
+export function sanitizeFieldName(raw: string): string {
+  return raw
+    .replace(/\./g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Human alias for a known T2 placeholder — preferred PDF field name.
+ * Favorites first, then catalog (`Nachname Patient`).
+ */
+export function aliasFieldNameFromPlaceholder(
+  placeholder: string,
+  favorites: FavoriteField[] = [],
+  catalog: T2CatalogEntry[] = T2_CATALOG,
+): string | null {
+  const raw = placeholder.trim()
+  if (!raw) return null
+  const inner = techInner(raw)
+
+  for (const fav of favorites) {
+    const ph = (fav.placeholder || '').trim()
+    if (!ph) continue
+    if (ph === raw || techInner(ph) === inner) {
+      const alias = sanitizeFieldName(fav.label || fav.name || toKlarname(inner))
+      return alias || null
+    }
+  }
+
+  const entry = catalog.find((e) => e.name === raw || techInner(e.name) === inner)
+  if (!entry) return null
+  return sanitizeFieldName(`${entry.label} ${entry.category}`)
+}
+
+export function uniqueFieldName(base: string, existing: string[]): string {
+  const clean = sanitizeFieldName(base) || 'Feld'
+  if (!existing.includes(clean)) return clean
+  let n = 2
+  while (existing.includes(`${clean} ${n}`)) n++
+  return `${clean} ${n}`
 }
 
 /**
@@ -463,12 +508,13 @@ export function suggestPlaceholders(
     const ph = (fav.placeholder || '').trim()
     if (!ph) continue
     const label = (fav.label || fav.tooltip || fav.name || techLeaf(techInner(ph))).trim()
+    const fieldName = sanitizeFieldName(label) || sanitizeFieldName(toKlarname(ph))
     const base = q
       ? fuzzyScore(q, label, ph, fav.name, fav.tooltip ?? '', techInner(ph))
       : 40
     if (base <= 0) continue
     // Favorites win over equal catalog matches.
-    push({ placeholder: ph, label, source: 'favorite', score: base + 50 })
+    push({ placeholder: ph, label, source: 'favorite', score: base + 50, fieldName })
   }
 
   for (const e of catalog) {
@@ -483,6 +529,7 @@ export function suggestPlaceholders(
       label: e.label,
       source: 'catalog',
       score: base,
+      fieldName: sanitizeFieldName(`${e.label} ${e.category}`),
     })
   }
 

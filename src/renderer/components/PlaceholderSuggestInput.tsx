@@ -1,12 +1,20 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FavoriteField } from '../../shared/types'
-import { suggestPlaceholders, type PlaceholderSuggestion } from '../lib/t2Catalog'
+import {
+  aliasFieldNameFromPlaceholder,
+  suggestPlaceholders,
+  type PlaceholderSuggestion,
+} from '../lib/t2Catalog'
+
+export interface PlaceholderChangeMeta {
+  fieldName?: string
+}
 
 interface Props {
   value: string
   favorites: FavoriteField[]
   placeholder?: string
-  onChange: (value: string) => void
+  onChange: (value: string, meta?: PlaceholderChangeMeta) => void
 }
 
 export default function PlaceholderSuggestInput({
@@ -38,8 +46,13 @@ export default function PlaceholderSuggestInput({
   }, [])
 
   function apply(s: PlaceholderSuggestion) {
-    onChange(s.placeholder)
+    onChange(s.placeholder, { fieldName: s.fieldName || s.label })
     setOpen(false)
+  }
+
+  function commitKnownAlias(raw: string) {
+    const alias = aliasFieldNameFromPlaceholder(raw, favorites)
+    if (alias) onChange(raw, { fieldName: alias })
   }
 
   return (
@@ -56,12 +69,14 @@ export default function PlaceholderSuggestInput({
           onChange(e.target.value)
           setOpen(true)
         }}
+        onBlur={() => commitKnownAlias(value)}
         onKeyDown={(e) => {
           if (!open || !suggestions.length) {
             if (e.key === 'ArrowDown' && suggestions.length) {
               e.preventDefault()
               setOpen(true)
             }
+            if (e.key === 'Enter') commitKnownAlias(value)
             return
           }
           if (e.key === 'ArrowDown') {

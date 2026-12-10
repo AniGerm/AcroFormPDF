@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   T2_CATALOG,
+  aliasFieldNameFromPlaceholder,
   catalogDisplayName,
   catalogEntryToFavorite,
   filterCatalog,
@@ -8,6 +9,7 @@ import {
   suggestPlaceholders,
   techInner,
   toKlarname,
+  uniqueFieldName,
 } from './t2Catalog'
 import type { FavoriteField } from '../../shared/types'
 
@@ -71,5 +73,12 @@ describe('T2_CATALOG', () => {
     expect(hits[0]?.source).toBe('favorite')
     expect(hits[0]?.placeholder).toBe('${Patient.vorname}')
     expect(hits.some((h) => h.source === 'catalog')).toBe(true)
+  })
+
+  it('aliasFieldNameFromPlaceholder setzt Nachname Patient ohne Punkt', () => {
+    expect(aliasFieldNameFromPlaceholder('${Patient.nachname}')).toBe('Nachname Patient')
+    expect(aliasFieldNameFromPlaceholder('Patient.vorname')).toBe('Vorname Patient')
+    expect(aliasFieldNameFromPlaceholder('${Unbekannt.foo}')).toBeNull()
+    expect(uniqueFieldName('Nachname Patient', ['Nachname Patient'])).toBe('Nachname Patient 2')
   })
 })

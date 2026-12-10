@@ -885,6 +885,72 @@ html[data-theme='dark'] .field-input.field-choice {
   color: var(--text-faint);
 }
 
+.form-list-panel {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.form-list-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  padding: 6px 2px;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+}
+
+.form-list-toggle:hover {
+  color: var(--accent, #0071e3);
+}
+
+.form-list-chevron {
+  width: 1em;
+  opacity: 0.7;
+}
+
+.form-list-title {
+  font-size: 13px;
+  font-weight: 650;
+  flex: 1;
+}
+
+.form-list-count {
+  font-size: 11px;
+  opacity: 0.65;
+  min-width: 1.5em;
+  text-align: right;
+}
+
+.form-list-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.form-list-search {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+  border-radius: 8px;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 12px;
+  background: var(--bg, #fff);
+  color: inherit;
+}
+
+.form-list-search:focus {
+  outline: 2px solid var(--accent-soft, rgba(0, 113, 227, 0.25));
+  border-color: var(--accent, #0071e3);
+}
+
 .field-list {
   display: flex;
   flex-direction: column;
