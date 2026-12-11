@@ -464,46 +464,61 @@ export default function PdfCanvas({
     if (!analyzeRequestId || !onFieldSuggestions) return
     // One suggestion pass per Analyse-click — never revive the banner on zoom/re-render.
     if (analyzeRequestId === lastAnalyzedRequestRef.current) return
-    const grid = lineGridsRef.current[analyzePageIndex]
-    if (!grid || (grid.xs.length < 2 && (grid.cellFills?.length ?? 0) < 1)) {
-      // Grid still loading — gridsVersion bump will retry.
+    const grids = lineGridsRef.current
+    const gridsReady = grids.filter(
+      (g) => g && (g.xs.length >= 2 || (g.cellFills?.length ?? 0) > 0),
+    ).length
+    if (!grids.length || gridsReady === 0) {
+      // Grids still loading — gridsVersion bump will retry.
       return
     }
     let cancelled = false
     void (async () => {
-      const existing = fieldsRef.current
-        .filter((f) => f.pageIndex === analyzePageIndex)
-        .map((f) => f.rect)
-      let labeled: { x: number; y: number; width: number; height: number; text: string }[] = []
-      try {
-        const page = await pdfDocRef.current?.getPage(analyzePageIndex + 1)
-        if (page) {
-          const text = await page.getTextContent()
-          labeled = text.items
-            .map((item) => {
-              if (!('str' in item) || !item.str?.trim()) return null
-              const t = item.transform
-              const x = Number(t[4])
-              const y = Number(t[5])
-              const fontHeight = Math.abs(Number(t[3]) || Number(t[0]) || 10)
-              const width = Math.max(4, Number(item.width) || item.str.length * fontHeight * 0.5)
-              return {
-                x,
-                y: y - fontHeight * 0.2,
-                width,
-                height: fontHeight * 1.1,
-                text: item.str.trim(),
-              }
-            })
-            .filter((v): v is NonNullable<typeof v> => !!v)
+      const all: { pageIndex: number; rect: PdfRect }[] = []
+      for (let pageIndex = 0; pageIndex < grids.length; pageIndex++) {
+        if (cancelled) return
+        const grid = grids[pageIndex]
+        if (!grid || (grid.xs.length < 2 && (grid.cellFills?.length ?? 0) < 1)) continue
+        const existing = fieldsRef.current
+          .filter((f) => f.pageIndex === pageIndex)
+          .map((f) => f.rect)
+        let labeled: { x: number; y: number; width: number; height: number; text: string }[] =
+          []
+        try {
+          const page = await pdfDocRef.current?.getPage(pageIndex + 1)
+          if (page) {
+            const text = await page.getTextContent()
+            labeled = text.items
+              .map((item) => {
+                if (!('str' in item) || !item.str?.trim()) return null
+                const t = item.transform
+                const x = Number(t[4])
+                const y = Number(t[5])
+                const fontHeight = Math.abs(Number(t[3]) || Number(t[0]) || 10)
+                const width = Math.max(
+                  4,
+                  Number(item.width) || item.str.length * fontHeight * 0.5,
+                )
+                return {
+                  x,
+                  y: y - fontHeight * 0.2,
+                  width,
+                  height: fontHeight * 1.1,
+                  text: item.str.trim(),
+                }
+              })
+              .filter((v): v is NonNullable<typeof v> => !!v)
+          }
+        } catch {
+          /* text filter optional */
         }
-      } catch {
-        /* text filter optional */
+        if (cancelled) return
+        const cells = suggestEmptyCells(grid, { existing, labeledTexts: labeled })
+        for (const rect of cells) all.push({ pageIndex, rect })
       }
       if (cancelled) return
       lastAnalyzedRequestRef.current = analyzeRequestId
-      const cells = suggestEmptyCells(grid, { existing, labeledTexts: labeled })
-      onFieldSuggestions(cells.map((rect) => ({ pageIndex: analyzePageIndex, rect })))
+      onFieldSuggestions(all)
     })()
     return () => {
       cancelled = true

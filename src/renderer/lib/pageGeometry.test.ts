@@ -4,14 +4,29 @@ import { describe, expect, it } from 'vitest'
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 import {
   cellLooksLabeled,
+  checkboxesFromShortStrokes,
   clusterPositions,
   extractLineGrid,
   fitRectToCell,
+  isCheckboxMark,
   suggestEmptyCells,
   suggestFromUnderlines,
 } from './pageGeometry'
 
 describe('pageGeometry', () => {
+  it('checkboxesFromShortStrokes pairs split edge strokes', () => {
+    const verts = [{ x: 39.6, y1: 362.1, y2: 376.5 }]
+    const horiz = [
+      { y: 362.0, x1: 25.2, x2: 39.6 },
+      { y: 376.5, x1: 25.2, x2: 39.6 },
+    ]
+    const boxes = checkboxesFromShortStrokes(horiz, verts)
+    expect(boxes).toHaveLength(1)
+    expect(boxes[0]!.width).toBeGreaterThan(12)
+    expect(boxes[0]!.height).toBeGreaterThan(12)
+    expect(isCheckboxMark(boxes[0]!)).toBe(true)
+  })
+
   it('clusterPositions merges double/triple rules', () => {
     expect(clusterPositions([10, 11.5, 13, 50, 51], 5.5).map((v) => +v.toFixed(2))).toEqual([
       11.5, 50.5,
@@ -234,6 +249,47 @@ describe('pageGeometry', () => {
       expect(checkSugg.length).toBeGreaterThanOrEqual(20)
       const bands = new Set(checkSugg.map((s) => Math.round(s.y / 10) * 10))
       expect(bands.size).toBeGreaterThanOrEqual(4)
+    },
+  )
+
+  it.skipIf(!existsSync(reha))(
+    'suggestEmptyCells finds Reha pages 3–5 checkbox squares',
+    async () => {
+      const data = new Uint8Array(readFileSync(reha))
+      const pdf = await pdfjs.getDocument({
+        data,
+        useSystemFonts: true,
+        isEvalSupported: false,
+      }).promise
+      const minChecks: Record<number, number> = { 3: 25, 4: 15, 5: 4 }
+      for (const [pageNum, minCount] of Object.entries(minChecks)) {
+        const page = await pdf.getPage(Number(pageNum))
+        const viewport = page.getViewport({ scale: 1 })
+        const opList = await page.getOperatorList()
+        const grid = extractLineGrid(opList.fnArray, opList.argsArray, pdfjs.OPS, {
+          width: viewport.width,
+          height: viewport.height,
+        })
+        const checks = grid.cellFills.filter(isCheckboxMark)
+        expect(checks.length).toBeGreaterThanOrEqual(minCount)
+        const ann = await page.getAnnotations()
+        const existing = ann
+          .filter((a) => a.subtype === 'Widget')
+          .map((a) => {
+            const r = a.rect as number[]
+            const x0 = Math.min(r[0]!, r[2]!)
+            const y0 = Math.min(r[1]!, r[3]!)
+            const x1 = Math.max(r[0]!, r[2]!)
+            const y1 = Math.max(r[1]!, r[3]!)
+            return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+          })
+        const suggestions = suggestEmptyCells(grid, { existing })
+        const checkSugg = suggestions.filter(isCheckboxMark)
+        const smallWidgets = existing.filter((e) => e.width <= 22 && e.height <= 22)
+        expect(checkSugg.length).toBeGreaterThanOrEqual(
+          Math.max(0, checks.length - smallWidgets.length - 2),
+        )
+      }
     },
   )
 

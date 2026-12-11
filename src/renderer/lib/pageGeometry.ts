@@ -104,6 +104,73 @@ function insetRect(r: PdfRect, inset: number): PdfRect {
   }
 }
 
+interface ShortStrokeSeg {
+  /** Constant y for horizontal strokes. */
+  y?: number
+  x1?: number
+  x2?: number
+  /** Constant x for vertical strokes. */
+  x?: number
+  y1?: number
+  y2?: number
+}
+
+/**
+ * Word/LibreOffice sometimes strokes each checkbox edge in its own 2-point path
+ * instead of one closed 4–5 point polyline. Pair short horizontals + verticals.
+ */
+export function checkboxesFromShortStrokes(
+  horiz: ShortStrokeSeg[],
+  vert: ShortStrokeSeg[],
+  tol = 2.5,
+): PdfRect[] {
+  const rects: PdfRect[] = []
+  const segKey = (r: PdfRect) =>
+    `${Math.round(r.x * 2)}:${Math.round(r.y * 2)}:${Math.round(r.width * 2)}:${Math.round(r.height * 2)}`
+  const seen = new Set<string>()
+
+  const vertSpans = (x: number, yLo: number, yHi: number) =>
+    vert.some(
+      (v) =>
+        v.x != null &&
+        Math.abs(v.x - x) <= tol &&
+        v.y1 != null &&
+        v.y2 != null &&
+        v.y1 <= yLo + tol &&
+        v.y2 >= yHi - tol,
+    )
+
+  for (let i = 0; i < horiz.length; i++) {
+    for (let j = i + 1; j < horiz.length; j++) {
+      const h1 = horiz[i]!
+      const h2 = horiz[j]!
+      if (h1.y == null || h2.y == null || h1.x1 == null || h1.x2 == null || h2.x1 == null || h2.x2 == null)
+        continue
+      const yLo = Math.min(h1.y, h2.y)
+      const yHi = Math.max(h1.y, h2.y)
+      const height = yHi - yLo
+      if (height < 10 || height > 20) continue
+      const xLeft = Math.max(h1.x1, h2.x1)
+      const xRight = Math.min(h1.x2, h2.x2)
+      const width = xRight - xLeft
+      if (width < 10 || width > 20) continue
+      const aspect = width / Math.max(0.1, height)
+      if (aspect < 0.65 || aspect > 1.5) continue
+
+      const vertSupport = vertSpans(xLeft, yLo, yHi) || vertSpans(xRight, yLo, yHi)
+      if (!vertSupport) continue
+
+      const r: PdfRect = { x: xLeft, y: yLo, width, height }
+      if (r.y <= 8 && r.x <= 8) continue
+      const key = segKey(r)
+      if (seen.has(key)) continue
+      seen.add(key)
+      rects.push(r)
+    }
+  }
+  return rects
+}
+
 /**
  * Prefer the smaller (inner) fill when zebra + border boxes overlap.
  */
@@ -147,8 +214,20 @@ export function extractLineGrid(
   const ys: number[] = []
   const cellFills: PdfRect[] = []
   const underlines: PdfRect[] = []
+  const shortHoriz: ShortStrokeSeg[] = []
+  const shortVert: ShortStrokeSeg[] = []
   const stack: number[][] = []
   let ctm = IDENTITY.slice()
+
+  const recordShortStroke = (x1: number, y1: number, x2: number, y2: number) => {
+    const dx = Math.abs(x2 - x1)
+    const dy = Math.abs(y2 - y1)
+    if (dx <= lineTol && dy >= 7 && dy <= 20) {
+      shortVert.push({ x: (x1 + x2) / 2, y1: Math.min(y1, y2), y2: Math.max(y1, y2) })
+    } else if (dy <= lineTol && dx >= 7 && dx <= 20) {
+      shortHoriz.push({ y: (y1 + y2) / 2, x1: Math.min(x1, x2), x2: Math.max(x1, x2) })
+    }
+  }
 
   const addV = (x: number) => {
     if (x < -2 || x > pageSize.width + 2) return
@@ -299,8 +378,15 @@ export function extractLineGrid(
           break
         }
       }
+      if (polyPts.length === 2) {
+        recordShortStroke(polyPts[0]![0], polyPts[0]![1], polyPts[1]![0], polyPts[1]![1])
+      }
       absorbCheckboxPoly(polyPts)
     }
+  }
+
+  for (const r of checkboxesFromShortStrokes(shortHoriz, shortVert)) {
+    absorbRect(r)
   }
 
   return {
