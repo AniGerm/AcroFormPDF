@@ -205,8 +205,44 @@ describe('pageGeometry', () => {
     },
   )
 
-  const schengen = resolve(__dirname, '../../../T2testdata/reise_scheng_formula.pdf')
-  it.skipIf(!existsSync(schengen))(
+  const reha = resolve(__dirname, '../../../T2testdata/4-Reha_S0051-AUTO/4-Reha_S0051-AUTO.pdf')
+  it.skipIf(!existsSync(reha))(
+    'suggestEmptyCells finds Reha page-2 checkbox squares',
+    async () => {
+      const data = new Uint8Array(readFileSync(reha))
+      const pdf = await pdfjs.getDocument({
+        data,
+        useSystemFonts: true,
+        isEvalSupported: false,
+      }).promise
+      const page = await pdf.getPage(2)
+      const viewport = page.getViewport({ scale: 1 })
+      const opList = await page.getOperatorList()
+      const grid = extractLineGrid(opList.fnArray, opList.argsArray, pdfjs.OPS, {
+        width: viewport.width,
+        height: viewport.height,
+      })
+      const checks = grid.cellFills.filter(
+        (f) => f.width >= 7 && f.width <= 18 && f.height >= 7 && f.height <= 18,
+      )
+      expect(checks.length).toBeGreaterThanOrEqual(20)
+      const suggestions = suggestEmptyCells(grid, { existing: [] })
+      const checkSugg = suggestions.filter(
+        (s) => s.width >= 6 && s.width <= 18 && s.height >= 6 && s.height <= 18,
+      )
+      // Four rows × five boxes on the printed form.
+      expect(checkSugg.length).toBeGreaterThanOrEqual(20)
+      const bands = new Set(checkSugg.map((s) => Math.round(s.y / 10) * 10))
+      expect(bands.size).toBeGreaterThanOrEqual(4)
+    },
+  )
+
+  const schengenCandidates = [
+    resolve(__dirname, '../../../T2testdata/reise_scheng_formula.pdf'),
+    resolve(__dirname, '../../../T2testdata/reise_scheng_formula/reise_scheng_formula.pdf'),
+  ]
+  const schengen = schengenCandidates.find((p) => existsSync(p)) ?? ''
+  it.skipIf(!schengen)(
     'suggestEmptyCells finds Schengen underline blanks',
     async () => {
       const data = new Uint8Array(readFileSync(schengen))

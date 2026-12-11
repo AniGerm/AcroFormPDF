@@ -1255,13 +1255,22 @@ export default function App() {
       const created = fieldSuggestions.map((s, i) => {
         const id = createFieldId()
         ids.push(id)
-        const name = defaultFieldName('text', used)
+        const square =
+          s.rect.width >= 7 &&
+          s.rect.width <= 18 &&
+          s.rect.height >= 7 &&
+          s.rect.height <= 18 &&
+          s.rect.width / Math.max(0.1, s.rect.height) >= 0.7 &&
+          s.rect.width / Math.max(0.1, s.rect.height) <= 1.4
+        const type = square ? ('checkbox' as const) : ('text' as const)
+        const name = defaultFieldName(type, used)
         used.push(name)
         return {
           ...DEFAULT_FIELD,
           id,
           name,
-          type: 'text' as const,
+          type,
+          exportValue: type === 'checkbox' ? 'Yes' : '',
           pageIndex: s.pageIndex,
           rect: s.rect,
           tabOrder: t.fields.length + i + 1,

@@ -190,16 +190,48 @@ export function extractLineGrid(
       return
     }
     // Compact row/cell fills: edges + candidate for auto-suggest / snap.
+    const nearSquareCheckbox =
+      r.width >= 7 &&
+      r.width <= 18 &&
+      r.height >= 7 &&
+      r.height <= 18 &&
+      r.width / Math.max(0.1, r.height) >= 0.7 &&
+      r.width / Math.max(0.1, r.height) <= 1.4 &&
+      r.y > 8
     if (
-      r.height >= 8 &&
-      r.height <= 40 &&
-      r.width >= 20 &&
-      r.width < pageSize.width * 0.9
+      nearSquareCheckbox ||
+      (r.height >= 8 &&
+        r.height <= 40 &&
+        r.width >= 20 &&
+        r.width < pageSize.width * 0.9)
     ) {
       addV(r.x)
       addV(r.x + r.width)
+      addH(r.y)
+      addH(r.y + r.height)
       cellFills.push(r)
     }
+  }
+
+  /** Stroked checkbox squares (Word often draws 4–5 point polylines, not fill rects). */
+  const absorbCheckboxPoly = (pts: [number, number][]) => {
+    if (pts.length < 4 || pts.length > 5) return
+    const pxs = pts.map((p) => p[0])
+    const pys = pts.map((p) => p[1])
+    const w = Math.max(...pxs) - Math.min(...pxs)
+    const h = Math.max(...pys) - Math.min(...pys)
+    if (w < 7 || w > 18 || h < 7 || h > 18) return
+    const aspect = w / Math.max(0.1, h)
+    if (aspect < 0.7 || aspect > 1.4) return
+    const r: PdfRect = {
+      x: Math.min(...pxs),
+      y: Math.min(...pys),
+      width: w,
+      height: h,
+    }
+    // Ignore page-corner noise.
+    if (r.y <= 8 && r.x <= 8) return
+    absorbRect(r)
   }
 
   const RECT = OPS.rectangle ?? 19
@@ -228,6 +260,7 @@ export function extractLineGrid(
       let ci = 0
       let penX = 0
       let penY = 0
+      const polyPts: [number, number][] = []
       for (const op of subOps) {
         if (op === RECT && ci + 4 <= coords.length) {
           const x = Number(coords[ci]!)
@@ -240,12 +273,14 @@ export function extractLineGrid(
           const p = apply(ctm, Number(coords[ci]!), Number(coords[ci + 1]!))
           penX = p[0]
           penY = p[1]
+          polyPts.push([penX, penY])
           ci += 2
         } else if (op === LINE && ci + 2 <= coords.length) {
           const p = apply(ctm, Number(coords[ci]!), Number(coords[ci + 1]!))
           const x2 = p[0]
           const y2 = p[1]
           ci += 2
+          polyPts.push([x2, y2])
           const dx = Math.abs(x2 - penX)
           const dy = Math.abs(y2 - penY)
           if (dy <= lineTol && dx >= 12) {
@@ -264,6 +299,7 @@ export function extractLineGrid(
           break
         }
       }
+      absorbCheckboxPoly(polyPts)
     }
   }
 
@@ -499,9 +535,17 @@ export function suggestFromUnderlines(
   return out
 }
 
+/** Printed checkbox outline (~square, ~8–18 pt). */
+export function isCheckboxMark(r: PdfRect): boolean {
+  if (r.width < 7 || r.width > 18 || r.height < 7 || r.height > 18) return false
+  const aspect = r.width / Math.max(0.1, r.height)
+  return aspect >= 0.7 && aspect <= 1.4
+}
+
 /**
  * Propose empty input cells for form-field auto-placement.
- * Prefers table cell fills; then underline blanks; then line-grid rectangles.
+ * Prefers table cell fills; merges checkbox squares; then underline blanks;
+ * then line-grid rectangles.
  */
 export function suggestEmptyCells(
   grid: PageLineGrid,
@@ -527,12 +571,20 @@ export function suggestEmptyCells(
     r.height >= minHeight &&
     r.height <= maxHeight
 
-  const fromFills = (grid.cellFills ?? [])
+  const fills = grid.cellFills ?? []
+  const checkboxFills = fills
+    .filter(isCheckboxMark)
+    .filter((f) => !cellLooksLabeled(f, labeledTexts))
+    .map((f) => insetRect(f, Math.min(inset, 1)))
+    .filter(isFree)
+
+  const fromFills = fills
+    .filter((f) => !isCheckboxMark(f))
     .filter(sizeOk)
     .filter((f) => {
       // Skip likely header rows: many wide-ish tall cells on one band.
       if (f.height <= 22) return true
-      const siblings = (grid.cellFills ?? []).filter(
+      const siblings = fills.filter(
         (o) => Math.abs(o.y - f.y) < 4 && Math.abs(o.height - f.height) < 4,
       )
       return siblings.length < 6
@@ -541,45 +593,52 @@ export function suggestEmptyCells(
     .map((f) => insetRect(f, inset))
     .filter(isFree)
 
+  let main: PdfRect[] = []
   // Table forms: cell backgrounds are the most reliable source.
   if (fromFills.length >= 3) {
-    return fromFills.sort((a, b) => b.y - a.y || a.x - b.x)
-  }
-
-  // Underline blanks (Schengen-style): write above the black rule.
-  const underlines = grid.underlines ?? []
-  if (underlines.length >= 3) {
-    const fromUnder = suggestFromUnderlines(underlines, {
-      existing,
-      labeledTexts,
-      minWidth: Math.max(40, minWidth),
-      maxWidth: Math.max(520, maxWidth),
-      pageHeight: grid.ys.length ? Math.max(...grid.ys) + 40 : 900,
-    })
-    if (fromUnder.length > 0) {
-      return fromUnder.sort((a, b) => b.y - a.y || a.x - b.x)
+    main = fromFills
+  } else {
+    // Underline blanks (Schengen-style): write above the black rule.
+    const underlines = grid.underlines ?? []
+    if (underlines.length >= 3) {
+      const fromUnder = suggestFromUnderlines(underlines, {
+        existing,
+        labeledTexts,
+        minWidth: Math.max(40, minWidth),
+        maxWidth: Math.max(520, maxWidth),
+        pageHeight: grid.ys.length ? Math.max(...grid.ys) + 40 : 900,
+      })
+      if (fromUnder.length > 0) main = fromUnder
     }
-  }
-
-  if (fromFills.length > 0) {
-    return fromFills.sort((a, b) => b.y - a.y || a.x - b.x)
-  }
-
-  const fromLines: PdfRect[] = []
-  for (let i = 0; i < grid.xs.length - 1; i++) {
-    for (let j = 0; j < grid.ys.length - 1; j++) {
-      const cell = {
-        x: grid.xs[i]!,
-        y: grid.ys[j]!,
-        width: grid.xs[i + 1]! - grid.xs[i]!,
-        height: grid.ys[j + 1]! - grid.ys[j]!,
+    if (!main.length && fromFills.length > 0) main = fromFills
+    if (!main.length) {
+      const fromLines: PdfRect[] = []
+      for (let i = 0; i < grid.xs.length - 1; i++) {
+        for (let j = 0; j < grid.ys.length - 1; j++) {
+          const cell = {
+            x: grid.xs[i]!,
+            y: grid.ys[j]!,
+            width: grid.xs[i + 1]! - grid.xs[i]!,
+            height: grid.ys[j + 1]! - grid.ys[j]!,
+          }
+          if (!sizeOk(cell)) continue
+          if (cellLooksLabeled(cell, labeledTexts)) continue
+          const insetted = insetRect(cell, inset)
+          if (!isFree(insetted)) continue
+          fromLines.push(insetted)
+        }
       }
-      if (!sizeOk(cell)) continue
-      if (cellLooksLabeled(cell, labeledTexts)) continue
-      const insetted = insetRect(cell, inset)
-      if (!isFree(insetted)) continue
-      fromLines.push(insetted)
+      main = fromLines
     }
   }
-  return fromLines.sort((a, b) => b.y - a.y || a.x - b.x)
+
+  // Merge printed checkbox squares with text/underline suggestions.
+  const merged = [...checkboxFills]
+  for (const r of main) {
+    const cx = r.x + r.width / 2
+    const cy = r.y + r.height / 2
+    if (merged.some((m) => containsPoint(m, cx, cy) || rectsOverlap(m, r, -2))) continue
+    merged.push(r)
+  }
+  return merged.sort((a, b) => b.y - a.y || a.x - b.x)
 }
