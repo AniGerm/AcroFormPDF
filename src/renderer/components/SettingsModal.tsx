@@ -1,15 +1,24 @@
 import { useEffect, useState } from 'react'
 import type { AppSettings, UpdateStatus } from '../../shared/types'
+import type { IcdCatalogEntry } from '../../shared/icd'
 import FieldHelpLabel from './FieldHelpLabel'
+import IcdCatalogModal from './IcdCatalogModal'
 
 interface Props {
   open: boolean
   settings: AppSettings
   onClose: () => void
   onSave: (partial: Partial<AppSettings>) => Promise<void>
+  onIcdCatalogChange?: (entries: IcdCatalogEntry[]) => void
 }
 
-export default function SettingsModal({ open, settings, onClose, onSave }: Props) {
+export default function SettingsModal({
+  open,
+  settings,
+  onClose,
+  onSave,
+  onIcdCatalogChange,
+}: Props) {
   const [repo, setRepo] = useState(settings.githubRepo)
   const [checkOnStart, setCheckOnStart] = useState(settings.checkUpdatesOnStart)
   const [darkMode, setDarkMode] = useState(settings.darkMode)
@@ -22,6 +31,7 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
   const [update, setUpdate] = useState<UpdateStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [icdOpen, setIcdOpen] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -39,6 +49,10 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
       setUpdate(await window.acroform.updateStatus())
     })()
   }, [open, settings])
+
+  useEffect(() => {
+    if (!open) setIcdOpen(false)
+  }, [open])
 
   if (!open) return null
 
@@ -189,6 +203,22 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
               })()}
             </p>
           </div>
+
+          <FieldHelpLabel
+            as="h3"
+            label="ICD-10-Katalog"
+            help="Lokale Klarnamen für ICD-Codes aus T2med. T2 liefert nur Codes; Klartext kommt aus diesem Katalog."
+          />
+          <p className="muted-hint">
+            T2med füllt ICD-Felder nur mit Codes (z. B. F06.3 G). Klarnamen stammen aus dem
+            vollständigen lokalen ICD-10-GM-Katalog (alle Untercodes) und können ins
+            verknüpfte Klartext-Feld geschrieben werden.
+          </p>
+          <div className="btn-row">
+            <button type="button" className="btn" onClick={() => setIcdOpen(true)}>
+              Katalog öffnen…
+            </button>
+          </div>
         </div>
 
         <FieldHelpLabel
@@ -229,6 +259,11 @@ export default function SettingsModal({ open, settings, onClose, onSave }: Props
           </button>
         </div>
       </div>
+      <IcdCatalogModal
+        open={icdOpen}
+        onClose={() => setIcdOpen(false)}
+        onCatalogChange={onIcdCatalogChange}
+      />
     </div>
   )
 }

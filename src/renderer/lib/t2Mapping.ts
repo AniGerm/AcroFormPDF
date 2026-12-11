@@ -83,6 +83,13 @@ export interface T2PlaceholderMapping {
 
 export interface T2MetaDocument {
   mapping: T2PlaceholderMapping[]
+  /**
+   * AcroFormPDF-only extras (ignored by T2med).
+   * Maps ICD field name → Klartext field name.
+   */
+  acroform?: {
+    icdKlartextByField?: Record<string, string>
+  }
 }
 
 /**
@@ -184,7 +191,13 @@ function escapeReg(s: string): string {
 export function t2MetaDocument(fields: FormField[]): T2MetaDocument {
   const rows: T2PlaceholderMapping[] = []
   const seenRadio = new Set<string>()
+  const byId = new Map(fields.map((f) => [f.id, f]))
+  const icdKlartextByField: Record<string, string> = {}
   for (const f of fields) {
+    if (f.icdKlartextFieldId) {
+      const target = byId.get(f.icdKlartextFieldId)
+      if (target) icdKlartextByField[f.name] = target.name
+    }
     const placeholder = (f.placeholder || '').trim()
     if (!placeholder) continue
     if (f.type === 'radio') {
@@ -204,7 +217,56 @@ export function t2MetaDocument(fields: FormField[]): T2MetaDocument {
       alternativbezeichnung: f.tooltip && f.tooltip !== toKlarname(placeholder) ? f.tooltip : '',
     })
   }
-  return { mapping: rows }
+  const doc: T2MetaDocument = { mapping: rows }
+  if (Object.keys(icdKlartextByField).length) {
+    doc.acroform = { icdKlartextByField }
+  }
+  return doc
+}
+
+/** Apply placeholders / ICD→Klartext links from a sidecar meta.json. */
+export function applyT2MetaToFields(
+  fields: FormField[],
+  meta: T2MetaDocument | null | undefined,
+): FormField[] {
+  if (!meta?.mapping?.length && !meta?.acroform?.icdKlartextByField) return fields
+  const byName = new Map(meta.mapping?.map((m) => [m.feldname, m]) ?? [])
+  let next = fields.map((f) => {
+    const row = byName.get(f.name)
+    if (!row) return f
+    return {
+      ...f,
+      placeholder: row.platzhalter?.trim() || f.placeholder,
+      tooltip:
+        row.alternativbezeichnung?.trim() &&
+        (!f.tooltip || f.tooltip === toKlarname(f.placeholder ?? ''))
+          ? row.alternativbezeichnung
+          : f.tooltip || row.alternativbezeichnung || '',
+    }
+  })
+  const links = meta.acroform?.icdKlartextByField
+  if (links && Object.keys(links).length) {
+    const idByName = new Map(next.map((f) => [f.name, f.id]))
+    next = next.map((f) => {
+      const targetName = links[f.name]
+      if (!targetName) return f
+      const tid = idByName.get(targetName)
+      return tid ? { ...f, icdKlartextFieldId: tid } : f
+    })
+  }
+  return next
+}
+
+export function parseT2MetaJson(raw: string): T2MetaDocument | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object') return null
+    const mapping = (parsed as T2MetaDocument).mapping
+    if (!Array.isArray(mapping)) return null
+    return parsed as T2MetaDocument
+  } catch {
+    return null
+  }
 }
 
 /** Compact UTF-8 JSON like T2med export (no BOM). */

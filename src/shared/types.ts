@@ -72,6 +72,12 @@ export interface FormField {
   calculateFrom: string[]
   calculateOp: CalculateOp | null
   calculateScript: string | null
+  /**
+   * ID of the text field that receives ICD Klartext from the local catalog
+   * when this field’s value holds ICD-10 codes (e.g. `F06.3 G`).
+   * Session / editor state only — not written into AcroForm.
+   */
+  icdKlartextFieldId?: string | null
 }
 
 export interface Annotation {
@@ -186,6 +192,7 @@ export const DEFAULT_FIELD: Omit<FormField, 'id' | 'name' | 'pageIndex' | 'rect'
   calculateFrom: [],
   calculateOp: null,
   calculateScript: null,
+  icdKlartextFieldId: null,
 }
 
 export const DEFAULT_DOC_META: DocumentMeta = {

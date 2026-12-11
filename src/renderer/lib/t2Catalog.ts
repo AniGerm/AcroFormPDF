@@ -260,7 +260,11 @@ export const T2_CATALOG: T2CatalogEntry[] = [
   // —— Sonstiges ——
   ...funcs('Sonstiges', ['Sonstiges.aktuellesDatum()']),
   ...funcs('Diagnosen', [
-    'Diagnosen.ausgewaehlteDiagnosen(format=Text (ICD10)|ICD10|Text, ausgewaehlteInhalte_schluessel=schluessel)',
+    'Diagnosen.ausgewaehlteDiagnosen(format=ICD10, ausgewaehlteInhalte_schluessel=01)',
+    'Diagnosen.ausgewaehlteDiagnosen(format=ICD10, ausgewaehlteInhalte_schluessel=02)',
+    'Diagnosen.ausgewaehlteDiagnosen(format=ICD10, ausgewaehlteInhalte_schluessel=03)',
+    'Diagnosen.ausgewaehlteDiagnosen(format=ICD10, ausgewaehlteInhalte_schluessel=04)',
+    'Diagnosen.ausgewaehlteDiagnosen(format=ICD10, ausgewaehlteInhalte_schluessel=schluessel)',
   ]),
 
   // —— AdressierterArzt ——

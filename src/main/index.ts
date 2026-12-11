@@ -9,6 +9,10 @@ import {
   loadFavorites,
   saveFavorites,
   recordRecentPdfPaths,
+  getIcdCatalog,
+  saveIcdOverride,
+  deleteIcdOverride,
+  addIcdEntry,
 } from './store'
 import {
   checkForUpdates,
@@ -199,6 +203,17 @@ function registerIpc(): void {
     saveFavorites(favorites),
   )
 
+  ipcMain.handle('get-icd-catalog', () => getIcdCatalog())
+  ipcMain.handle('save-icd-override', (_e, code: string, label: string) =>
+    saveIcdOverride(String(code ?? ''), String(label ?? '')),
+  )
+  ipcMain.handle('delete-icd-override', (_e, code: string) =>
+    deleteIcdOverride(String(code ?? '')),
+  )
+  ipcMain.handle('add-icd-entry', (_e, code: string, label: string) =>
+    addIcdEntry(String(code ?? ''), String(label ?? '')),
+  )
+
   ipcMain.handle('open-pdf-dialog', async () => {
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: 'PDF öffnen',
@@ -250,6 +265,24 @@ function registerIpc(): void {
       const metaPath = resolved.replace(/\.pdf$/i, s)
       fs.writeFileSync(metaPath, content, 'utf8')
       return metaPath
+    },
+  )
+
+  ipcMain.handle(
+    'read-beside-pdf',
+    async (_e, pdfPath: string, suffix?: string) => {
+      if (typeof pdfPath !== 'string' || !pdfPath.toLowerCase().endsWith('.pdf')) {
+        return null
+      }
+      const raw = typeof suffix === 'string' && suffix.trim() ? suffix.trim() : '_meta.json'
+      const s = raw.startsWith('.') || raw.startsWith('_') ? raw : `.${raw}`
+      const metaPath = path.resolve(pdfPath).replace(/\.pdf$/i, s)
+      try {
+        if (!fs.existsSync(metaPath)) return null
+        return fs.readFileSync(metaPath, 'utf8')
+      } catch {
+        return null
+      }
     },
   )
 

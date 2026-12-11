@@ -1,0 +1,8 @@
+{
+  "classification": "ICD-10-GM",
+  "version": "2026",
+  "date": "2025-09-12",
+  "entryCount": 16905,
+  "builtAt": "2026-12-11T18:28:00.000Z",
+  "source": "https://raw.githubusercontent.com/politpatrick/icf-icd-mcp/main/data/icd10gm.json"
+}

@@ -17,12 +17,15 @@ import {
   writeDocument,
 } from './lib/formIo'
 import {
+  applyT2MetaToFields,
   normalizeFieldsForPdf,
+  parseT2MetaJson,
   t2MetaDocument,
   t2MetaJson,
   t2MetaSuggestedName,
   type SaveExportMode,
 } from './lib/t2Mapping'
+import { prepareIcdFieldsAfterLoad } from './lib/t2Diagnosen'
 import {
   applyValuesToFields,
   fieldsToFdf,
@@ -42,6 +45,11 @@ import { HistoryStack } from './lib/history'
 import { searchPdf } from './lib/search'
 import { extractBookmarks } from './lib/outlines'
 import { createFillDemo } from './lib/demoForm'
+import {
+  catalogToLabelMap,
+  syncIcdKlartexte,
+} from './lib/icdCatalog'
+import type { IcdCatalogEntry } from '../shared/icd'
 import {
   createDocId,
   createFieldId,
@@ -141,6 +149,7 @@ export default function App() {
     [blurSidebarEditor],
   )
   const [favorites, setFavorites] = useState<FavoriteField[]>([])
+  const [icdLabelMap, setIcdLabelMap] = useState<Record<string, string>>({})
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [savePrompt, setSavePrompt] = useState<{
@@ -191,9 +200,22 @@ export default function App() {
       setSettings(s)
       setZoom(s.lastZoom || 1.15)
       setFavorites(await window.acroform.getFavorites())
+      try {
+        setIcdLabelMap(catalogToLabelMap(await window.acroform.getIcdCatalog()))
+      } catch {
+        /* seed missing in some test envs */
+      }
       if (s.checkUpdatesOnStart) void window.acroform.checkUpdate().catch(() => undefined)
     })()
   }, [])
+
+  const withIcdSync = useCallback(
+    (fields: FormField[]) =>
+      evaluateCalculations(
+        syncIcdKlartexte(prepareIcdFieldsAfterLoad(fields), icdLabelMap),
+      ),
+    [icdLabelMap],
+  )
 
   const patchActive = useCallback(
     (fn: (doc: DocTab) => DocTab, pushHistory = true) => {
@@ -218,6 +240,22 @@ export default function App() {
     [activeId],
   )
 
+  const refreshIcdCatalog = useCallback(
+    (entries: IcdCatalogEntry[]) => {
+      const map = catalogToLabelMap(entries)
+      setIcdLabelMap(map)
+      patchActive((t) => {
+        if (!t.fields.some((f) => f.icdKlartextFieldId)) return t
+        return {
+          ...t,
+          fields: evaluateCalculations(syncIcdKlartexte(t.fields, map)),
+          dirty: true,
+        }
+      }, false)
+    },
+    [patchActive],
+  )
+
   const openPdfEntries = useCallback(
     async (entries: { path: string; data: ArrayBuffer }[]) => {
       if (!entries.length) return
@@ -238,6 +276,17 @@ export default function App() {
               extractErr instanceof Error ? extractErr.message : String(extractErr),
             )
           }
+          try {
+            const metaRaw = await window.acroform.readBesidePdf(
+              file.path,
+              settings.t2MetaSuffix || '_meta.json',
+            )
+            const metaDoc = metaRaw ? parseT2MetaJson(metaRaw) : null
+            if (metaDoc) fields = applyT2MetaToFields(fields, metaDoc)
+          } catch {
+            /* sidecar optional */
+          }
+          fields = withIcdSync(fields)
           loaded.push({
             id: createDocId(),
             path: file.path,
@@ -310,7 +359,7 @@ export default function App() {
         setBusy(false)
       }
     },
-    [],
+    [settings.t2MetaSuffix, withIcdSync],
   )
 
   const openFiles = useCallback(async () => {
@@ -659,9 +708,9 @@ export default function App() {
 
   const changeFields = useCallback(
     (fields: FormField[]) => {
-      patchActive((t) => ({ ...t, fields: evaluateCalculations(fields), dirty: true }))
+      patchActive((t) => ({ ...t, fields: withIcdSync(fields), dirty: true }))
     },
-    [patchActive],
+    [patchActive, withIcdSync],
   )
   const changeAnnotations = useCallback(
     (annotations: Annotation[], options?: { history?: boolean }) => {
@@ -764,7 +813,7 @@ export default function App() {
           const values = parseFieldValues(raw)
           patchActive((t) => ({
             ...t,
-            fields: applyValuesToFields(t.fields, values),
+            fields: withIcdSync(applyValuesToFields(t.fields, values)),
             dirty: true,
           }))
           break
@@ -1169,6 +1218,7 @@ export default function App() {
       settings.t2MetaSuffix,
       tabs,
       tryCloseTab,
+      withIcdSync,
     ],
   )
 
@@ -1535,9 +1585,16 @@ export default function App() {
           onUpdateField={(id, patch) =>
             patchActive((t) => ({
               ...t,
-              fields: evaluateCalculations(
+              fields: withIcdSync(
                 t.fields.map((f) => (f.id === id ? { ...f, ...patch } : f)),
               ),
+              dirty: true,
+            }))
+          }
+          onSyncIcdKlartexte={() =>
+            patchActive((t) => ({
+              ...t,
+              fields: withIcdSync(t.fields),
               dirty: true,
             }))
           }
@@ -1575,6 +1632,7 @@ export default function App() {
         settings={settings}
         onClose={() => setSettingsOpen(false)}
         onSave={async (partial) => setSettings(await window.acroform.saveSettings(partial))}
+        onIcdCatalogChange={refreshIcdCatalog}
       />
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <SaveOptionsModal

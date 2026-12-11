@@ -6,6 +6,7 @@ import type {
   UnsavedDialogChoice,
   UpdateStatus,
 } from '../shared/types'
+import type { IcdCatalogEntry } from '../shared/icd'
 
 export interface OpenedPdf {
   path: string
@@ -19,6 +20,13 @@ const api = {
   getFavorites: (): Promise<FavoriteField[]> => ipcRenderer.invoke('get-favorites'),
   saveFavorites: (favorites: FavoriteField[]): Promise<FavoriteField[]> =>
     ipcRenderer.invoke('save-favorites', favorites),
+  getIcdCatalog: (): Promise<IcdCatalogEntry[]> => ipcRenderer.invoke('get-icd-catalog'),
+  saveIcdOverride: (code: string, label: string): Promise<IcdCatalogEntry[]> =>
+    ipcRenderer.invoke('save-icd-override', code, label),
+  deleteIcdOverride: (code: string): Promise<IcdCatalogEntry[]> =>
+    ipcRenderer.invoke('delete-icd-override', code),
+  addIcdEntry: (code: string, label: string): Promise<IcdCatalogEntry[]> =>
+    ipcRenderer.invoke('add-icd-entry', code, label),
   openPdfDialog: (): Promise<OpenedPdf[] | null> => ipcRenderer.invoke('open-pdf-dialog'),
   readPdf: (filePath: string): Promise<ArrayBuffer> =>
     ipcRenderer.invoke('read-pdf', filePath),
@@ -33,6 +41,8 @@ const api = {
     content: string,
     suffix?: string,
   ): Promise<string> => ipcRenderer.invoke('write-beside-pdf', pdfPath, content, suffix),
+  readBesidePdf: (pdfPath: string, suffix?: string): Promise<string | null> =>
+    ipcRenderer.invoke('read-beside-pdf', pdfPath, suffix),
   writeMetaSubdir: (
     pdfPath: string,
     pdfData: ArrayBuffer,

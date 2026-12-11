@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type {
   Annotation,
   ButtonAction,
@@ -32,6 +32,17 @@ import {
   withAnnotationDefaults,
 } from '../lib/annotationUtils'
 import { cssFontFamily, normalizeTextStyle } from '../lib/textStyle'
+import { looksLikeIcdField } from '../lib/icdCatalog'
+import {
+  DIAGNOSE_SLOT_KEYS,
+  diagnoseSlotLabel,
+  getDiagnoseSchluessel,
+  isGenericDiagnoseTooltip,
+  schluesselToSlot,
+  setDiagnoseSchluessel,
+  slotToSchluessel,
+  type DiagnoseSlot,
+} from '../lib/t2Diagnosen'
 
 type Tab = 'fields' | 'marks' | 'favorites' | 'doc'
 
@@ -55,6 +66,7 @@ interface Props {
   onPlaceFavorite: (fav: FavoriteField) => void
   onExportFavorites: () => void
   onImportFavorites: () => void
+  onSyncIcdKlartexte?: () => void
 }
 
 const FONTS = ['Helvetica', 'Times', 'Courier']
@@ -101,12 +113,17 @@ export default function Sidebar(props: Props) {
     onPlaceFavorite,
     onExportFavorites,
     onImportFavorites,
+    onSyncIcdKlartexte,
   } = props
 
   const [catalogQuery, setCatalogQuery] = useState('')
   const [formListOpen, setFormListOpen] = useState(false)
   const [fieldListQuery, setFieldListQuery] = useState('')
+  const [icdLinkOpen, setIcdLinkOpen] = useState(false)
   const selected = fields.find((f) => f.id === selectedIds[0]) ?? null
+  useEffect(() => {
+    setIcdLinkOpen(false)
+  }, [selected?.id])
   const selectedAnnRaw = annotations.find((a) => a.id === selectedAnnotationId) ?? null
   const selectedAnn = useMemo(
     () => (selectedAnnRaw ? withAnnotationDefaults(selectedAnnRaw) : null),
@@ -688,6 +705,119 @@ export default function Sidebar(props: Props) {
                       onChange={(e) => onUpdateField(selected.id, { tooltip: e.target.value })}
                     />
                   </div>
+
+                  {selected.type === 'text' &&
+                    (looksLikeIcdField(selected) ||
+                      fields.some((f) => f.icdKlartextFieldId)) && (
+                      <>
+                        {(looksLikeIcdField(selected) || selected.icdKlartextFieldId) && (
+                          <>
+                            <FieldHelpLabel
+                              as="h3"
+                              label="ICD-Klartext"
+                              help="T2med liefert nur ICD-10-Codes (z. B. F06.3 G). Der Klarname kommt aus dem lokalen App-Katalog und wird in das hier verknüpfte Textfeld geschrieben."
+                            />
+                            <p className="muted-hint">
+                              T2 liefert nur ICD-Codes; der Klarname aus dem App-Katalog wird
+                              ins gewählte Textfeld geschrieben.
+                            </p>
+                            <div className="form-row">
+                              <FieldHelpLabel
+                                label="Diagnose-Slot"
+                                help="T2-Schlüssel 01–04: jedes Feld braucht einen eigenen Schlüssel, sonst füllt T2 dieselbe Diagnose in alle Felder. Beim Druck fragt T2 nacheinander Diagnose 1–4 ab."
+                              />
+                              <select
+                                value={
+                                  schluesselToSlot(
+                                    getDiagnoseSchluessel(selected.placeholder ?? ''),
+                                  ) ?? ''
+                                }
+                                onChange={(e) => {
+                                  const raw = e.target.value
+                                  const patch: Partial<FormField> = {}
+                                  if (!raw) {
+                                    patch.placeholder = setDiagnoseSchluessel(
+                                      selected.placeholder ?? '',
+                                      'schluessel',
+                                    )
+                                  } else {
+                                    const slot = Number(raw) as DiagnoseSlot
+                                    const key = slotToSchluessel(slot)
+                                    patch.placeholder = setDiagnoseSchluessel(
+                                      selected.placeholder ?? '',
+                                      key,
+                                    )
+                                    if (isGenericDiagnoseTooltip(selected.tooltip)) {
+                                      patch.tooltip = diagnoseSlotLabel(slot)
+                                    }
+                                  }
+                                  onUpdateField(selected.id, patch)
+                                }}
+                              >
+                                <option value="">— gemeinsamer Schlüssel —</option>
+                                {DIAGNOSE_SLOT_KEYS.map((key, i) => (
+                                  <option key={key} value={i + 1}>
+                                    {i + 1} (schluessel={key})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <p className="muted-hint">
+                              Gleicher Schlüssel = gleiche Diagnose in allen Feldern.
+                            </p>
+                            <div className="btn-row">
+                              <button
+                                type="button"
+                                className="btn"
+                                title="T2med liefert nur ICD-10-Codes (z. B. F06.3 G). Der Klarname kommt aus dem lokalen App-Katalog und wird in das hier verknüpfte Textfeld geschrieben."
+                                onClick={() => setIcdLinkOpen((v) => !v)}
+                              >
+                                Klartext-Feld verknüpfen
+                              </button>
+                            </div>
+                            {(icdLinkOpen || selected.icdKlartextFieldId) && (
+                              <div className="form-row">
+                                <FieldHelpLabel
+                                  label="Ziel-Textfeld"
+                                  help="Textfeld, das den Klartext erhält. Die Verknüpfung bleibt in der Sitzung; beim Speichern werden die aufgelösten Klartext-Werte mitgeschrieben."
+                                />
+                                <select
+                                  value={selected.icdKlartextFieldId ?? ''}
+                                  onChange={(e) => {
+                                    const v = e.target.value
+                                    onUpdateField(selected.id, {
+                                      icdKlartextFieldId: v ? v : null,
+                                    })
+                                  }}
+                                >
+                                  <option value="">— Verknüpfung lösen —</option>
+                                  {textFields
+                                    .filter((f) => f.id !== selected.id)
+                                    .map((f) => (
+                                      <option key={f.id} value={f.id}>
+                                        {f.name}
+                                        {f.placeholder ? ` (${f.placeholder})` : ''}
+                                      </option>
+                                    ))}
+                                </select>
+                              </div>
+                            )}
+                          </>
+                        )}
+                        {onSyncIcdKlartexte && fields.some((f) => f.icdKlartextFieldId) && (
+                          <div className="btn-row" style={{ marginTop: 8 }}>
+                            <button
+                              type="button"
+                              className="btn"
+                              onClick={onSyncIcdKlartexte}
+                              title="Klarnamen für alle verknüpften ICD-Felder jetzt aus dem Katalog aktualisieren"
+                            >
+                              Klartexte jetzt aktualisieren
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
 
                   <div className="btn-row">
                     <button type="button" className="btn primary" onClick={addFavorite}>
