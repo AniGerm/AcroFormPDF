@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_FIELD, type FormField } from '../../shared/types'
 import { extractFields, writeDocument } from './formIo'
 import {
+  acroformSidecarFromFields,
   ensureMetaJsonPath,
   normalizeFieldsForPdf,
   t2MetaDocument,
+  t2MetaJson,
   t2MetaPathForPdf,
   t2MetaPathInSubdir,
   t2MetaSuggestedName,
@@ -75,6 +77,20 @@ describe('T2med Feldnamen', () => {
         alternativbezeichnung: '',
       },
     ])
+    expect(Object.keys(meta)).toEqual(['mapping'])
+    expect(t2MetaJson(prepared)).not.toContain('acroform')
+    expect(
+      acroformSidecarFromFields([
+        { ...prepared[0]!, icdKlartextFieldId: 'klar' },
+        field({
+          id: 'klar',
+          name: 'Klartext',
+          type: 'text',
+          pageIndex: 0,
+          rect: { x: 0, y: 0, width: 10, height: 10 },
+        }),
+      ]),
+    ).toEqual({ icdKlartextByField: { Nachname: 'Klartext' } })
     expect(t2MetaPathForPdf('/tmp/Formular.pdf')).toBe('/tmp/Formular_meta.json')
     expect(t2MetaPathForPdf('/tmp/Formular.pdf', '.json')).toBe('/tmp/Formular.json')
     expect(t2MetaPathInSubdir('/tmp/Formular.pdf')).toBe('/tmp/Formular/Formular_meta.json')

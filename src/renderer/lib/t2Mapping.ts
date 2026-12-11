@@ -81,15 +81,17 @@ export interface T2PlaceholderMapping {
   alternativbezeichnung: string
 }
 
+/** Exact T2med sidecar shape — only `mapping` (no extra top-level keys). */
 export interface T2MetaDocument {
   mapping: T2PlaceholderMapping[]
-  /**
-   * AcroFormPDF-only extras (ignored by T2med).
-   * Maps ICD field name → Klartext field name.
-   */
-  acroform?: {
-    icdKlartextByField?: Record<string, string>
-  }
+}
+
+/**
+ * AcroFormPDF-only sidecar (`Formular_acroform.json`), never written into T2 `_meta.json`.
+ * Maps ICD field name → Klartext field name.
+ */
+export interface AcroformSidecar {
+  icdKlartextByField?: Record<string, string>
 }
 
 /**
@@ -187,17 +189,11 @@ function escapeReg(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** Sidecar matching T2med `*_meta.json` export. */
+/** Sidecar matching T2med `*_meta.json` export — mapping only. */
 export function t2MetaDocument(fields: FormField[]): T2MetaDocument {
   const rows: T2PlaceholderMapping[] = []
   const seenRadio = new Set<string>()
-  const byId = new Map(fields.map((f) => [f.id, f]))
-  const icdKlartextByField: Record<string, string> = {}
   for (const f of fields) {
-    if (f.icdKlartextFieldId) {
-      const target = byId.get(f.icdKlartextFieldId)
-      if (target) icdKlartextByField[f.name] = target.name
-    }
     const placeholder = (f.placeholder || '').trim()
     if (!placeholder) continue
     if (f.type === 'radio') {
@@ -217,21 +213,38 @@ export function t2MetaDocument(fields: FormField[]): T2MetaDocument {
       alternativbezeichnung: f.tooltip && f.tooltip !== toKlarname(placeholder) ? f.tooltip : '',
     })
   }
-  const doc: T2MetaDocument = { mapping: rows }
-  if (Object.keys(icdKlartextByField).length) {
-    doc.acroform = { icdKlartextByField }
-  }
-  return doc
+  return { mapping: rows }
 }
 
-/** Apply placeholders / ICD→Klartext links from a sidecar meta.json. */
+export function acroformSidecarPathForPdf(pdfPath: string): string {
+  return pdfPath.replace(/\.pdf$/i, '_acroform.json')
+}
+
+export function acroformSidecarFromFields(fields: FormField[]): AcroformSidecar | null {
+  const byId = new Map(fields.map((f) => [f.id, f]))
+  const icdKlartextByField: Record<string, string> = {}
+  for (const f of fields) {
+    if (!f.icdKlartextFieldId) continue
+    const target = byId.get(f.icdKlartextFieldId)
+    if (target) icdKlartextByField[f.name] = target.name
+  }
+  if (!Object.keys(icdKlartextByField).length) return null
+  return { icdKlartextByField }
+}
+
+export function acroformSidecarJson(fields: FormField[]): string | null {
+  const doc = acroformSidecarFromFields(fields)
+  return doc ? `${JSON.stringify(doc)}\n` : null
+}
+
+/** Apply placeholders from T2 `_meta.json` (ignores unknown top-level keys). */
 export function applyT2MetaToFields(
   fields: FormField[],
   meta: T2MetaDocument | null | undefined,
 ): FormField[] {
-  if (!meta?.mapping?.length && !meta?.acroform?.icdKlartextByField) return fields
-  const byName = new Map(meta.mapping?.map((m) => [m.feldname, m]) ?? [])
-  let next = fields.map((f) => {
+  if (!meta?.mapping?.length) return fields
+  const byName = new Map(meta.mapping.map((m) => [m.feldname, m]))
+  return fields.map((f) => {
     const row = byName.get(f.name)
     if (!row) return f
     return {
@@ -244,17 +257,22 @@ export function applyT2MetaToFields(
           : f.tooltip || row.alternativbezeichnung || '',
     }
   })
-  const links = meta.acroform?.icdKlartextByField
-  if (links && Object.keys(links).length) {
-    const idByName = new Map(next.map((f) => [f.name, f.id]))
-    next = next.map((f) => {
-      const targetName = links[f.name]
-      if (!targetName) return f
-      const tid = idByName.get(targetName)
-      return tid ? { ...f, icdKlartextFieldId: tid } : f
-    })
-  }
-  return next
+}
+
+/** Apply ICD→Klartext links from `_acroform.json` (or legacy `meta.acroform`). */
+export function applyAcroformSidecar(
+  fields: FormField[],
+  sidecar: AcroformSidecar | null | undefined,
+): FormField[] {
+  const links = sidecar?.icdKlartextByField
+  if (!links || !Object.keys(links).length) return fields
+  const idByName = new Map(fields.map((f) => [f.name, f.id]))
+  return fields.map((f) => {
+    const targetName = links[f.name]
+    if (!targetName) return f
+    const tid = idByName.get(targetName)
+    return tid ? { ...f, icdKlartextFieldId: tid } : f
+  })
 }
 
 export function parseT2MetaJson(raw: string): T2MetaDocument | null {
@@ -263,13 +281,38 @@ export function parseT2MetaJson(raw: string): T2MetaDocument | null {
     if (!parsed || typeof parsed !== 'object') return null
     const mapping = (parsed as T2MetaDocument).mapping
     if (!Array.isArray(mapping)) return null
-    return parsed as T2MetaDocument
+    // Always return mapping-only so we never re-emit foreign keys to T2.
+    return { mapping: mapping as T2PlaceholderMapping[] }
   } catch {
     return null
   }
 }
 
-/** Compact UTF-8 JSON like T2med export (no BOM). */
+/** Legacy: older builds stored links inside `_meta.json` under `acroform`. */
+export function legacyAcroformFromMetaRaw(raw: string): AcroformSidecar | null {
+  try {
+    const parsed = JSON.parse(raw) as { acroform?: AcroformSidecar }
+    const links = parsed?.acroform?.icdKlartextByField
+    if (!links || !Object.keys(links).length) return null
+    return { icdKlartextByField: links }
+  } catch {
+    return null
+  }
+}
+
+export function parseAcroformSidecarJson(raw: string): AcroformSidecar | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object') return null
+    const links = (parsed as AcroformSidecar).icdKlartextByField
+    if (!links || typeof links !== 'object') return null
+    return { icdKlartextByField: links }
+  } catch {
+    return null
+  }
+}
+
+/** Compact UTF-8 JSON like T2med export (no BOM) — mapping only. */
 export function t2MetaJson(fields: FormField[]): string {
   return `${JSON.stringify(t2MetaDocument(fields))}\n`
 }

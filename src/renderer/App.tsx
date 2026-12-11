@@ -17,8 +17,12 @@ import {
   writeDocument,
 } from './lib/formIo'
 import {
+  acroformSidecarJson,
+  applyAcroformSidecar,
   applyT2MetaToFields,
+  legacyAcroformFromMetaRaw,
   normalizeFieldsForPdf,
+  parseAcroformSidecarJson,
   parseT2MetaJson,
   t2MetaDocument,
   t2MetaJson,
@@ -283,6 +287,11 @@ export default function App() {
             )
             const metaDoc = metaRaw ? parseT2MetaJson(metaRaw) : null
             if (metaDoc) fields = applyT2MetaToFields(fields, metaDoc)
+            let links = metaRaw ? legacyAcroformFromMetaRaw(metaRaw) : null
+            const acroRaw = await window.acroform.readBesidePdf(file.path, '_acroform.json')
+            const fromFile = acroRaw ? parseAcroformSidecarJson(acroRaw) : null
+            if (fromFile) links = fromFile
+            if (links) fields = applyAcroformSidecar(fields, links)
           } catch {
             /* sidecar optional */
           }
@@ -451,6 +460,14 @@ export default function App() {
               suffix,
             )
             path = packed.pdfPath
+            const acroJson = acroformSidecarJson(fields)
+            if (acroJson) {
+              try {
+                await window.acroform.writeBesidePdf(path, acroJson, '_acroform.json')
+              } catch (acroErr) {
+                console.warn('AcroForm-Sidecar konnte nicht geschrieben werden:', acroErr)
+              }
+            }
           } catch (metaErr) {
             console.warn('Paket-Ordner konnte nicht geschrieben werden:', metaErr)
             setError(
@@ -477,6 +494,14 @@ export default function App() {
                   ? metaErr.message
                   : 'ZIP-Export fehlgeschlagen',
               )
+            }
+          }
+          const acroJson = acroformSidecarJson(fields)
+          if (acroJson && path) {
+            try {
+              await window.acroform.writeBesidePdf(path, acroJson, '_acroform.json')
+            } catch (acroErr) {
+              console.warn('AcroForm-Sidecar konnte nicht geschrieben werden:', acroErr)
             }
           }
         }
