@@ -1,4 +1,14 @@
+import { useMemo, useState } from 'react'
 import type { BookmarkItem, SearchHit } from '../../shared/types'
+import { fuzzyScore } from '../lib/t2Catalog'
+import CollapsibleSection from './CollapsibleSection'
+
+export interface ViewportSlice {
+  pageIndex: number
+  /** 0 = top of page, 1 = bottom of page (CSS/screen orientation). */
+  topRatio: number
+  bottomRatio: number
+}
 
 interface Props {
   open: boolean
@@ -9,6 +19,7 @@ interface Props {
   searchQuery: string
   searchHits: SearchHit[]
   activeSearchIndex: number
+  viewportSlices?: ViewportSlice[]
   onSearchQuery: (q: string) => void
   onSearch: () => void
   onSearchNext: () => void
@@ -26,6 +37,7 @@ export default function NavPanel({
   searchQuery,
   searchHits,
   activeSearchIndex,
+  viewportSlices = [],
   onSearchQuery,
   onSearch,
   onSearchNext,
@@ -33,6 +45,29 @@ export default function NavPanel({
   onGotoHit,
   onGotoPage,
 }: Props) {
+  const [bookmarkQuery, setBookmarkQuery] = useState('')
+  const [bookmarksOpen, setBookmarksOpen] = useState(false)
+
+  const filteredBookmarks = useMemo(() => {
+    const q = bookmarkQuery.trim()
+    if (!q) return bookmarks
+    return bookmarks
+      .map((b, i) => ({
+        b,
+        i,
+        s: fuzzyScore(q, b.title, `Seite ${b.pageIndex + 1}`, String(b.pageIndex + 1)),
+      }))
+      .filter((x) => x.s > 0)
+      .sort((a, b) => b.s - a.s || a.i - b.i)
+      .map((x) => x.b)
+  }, [bookmarks, bookmarkQuery])
+
+  const sliceByPage = useMemo(() => {
+    const map = new Map<number, ViewportSlice>()
+    for (const s of viewportSlices) map.set(s.pageIndex, s)
+    return map
+  }, [viewportSlices])
+
   if (!open) return null
   return (
     <aside className="nav-panel">
@@ -99,44 +134,70 @@ export default function NavPanel({
         </div>
       )}
 
-      {bookmarks.length > 0 && (
-        <>
-          <h3 className="panel-title">Lesezeichen</h3>
-          <div className="field-list" style={{ marginBottom: 12 }}>
-            {bookmarks.map((b, i) => (
-              <button
-                key={`${b.title}-${i}`}
-                type="button"
-                className="field-list-item"
-                onClick={() => onGotoPage(b.pageIndex)}
-              >
-                <span className="meta">
-                  <div className="name">{b.title}</div>
-                  <div className="sub">Seite {b.pageIndex + 1}</div>
-                </span>
-              </button>
-            ))}
-          </div>
-        </>
-      )}
+      <CollapsibleSection
+        title="Lesezeichen"
+        count={bookmarks.length}
+        open={bookmarksOpen}
+        onOpenChange={setBookmarksOpen}
+        searchValue={bookmarkQuery}
+        onSearchChange={bookmarks.length > 0 ? setBookmarkQuery : undefined}
+        searchPlaceholder="Lesezeichen suchen…"
+        empty={
+          bookmarks.length === 0 ? <p className="muted">Keine Lesezeichen in diesem PDF.</p> : undefined
+        }
+      >
+        <div className="field-list" style={{ marginBottom: 0 }}>
+          {filteredBookmarks.map((b, i) => (
+            <button
+              key={`${b.title}-${i}`}
+              type="button"
+              className={`field-list-item${b.pageIndex === currentPage ? ' selected' : ''}`}
+              onClick={() => onGotoPage(b.pageIndex)}
+            >
+              <span className="meta">
+                <div className="name">{b.title}</div>
+                <div className="sub">Seite {b.pageIndex + 1}</div>
+              </span>
+            </button>
+          ))}
+          {filteredBookmarks.length === 0 && bookmarkQuery.trim() && (
+            <p className="muted">Keine Treffer für „{bookmarkQuery.trim()}“.</p>
+          )}
+        </div>
+      </CollapsibleSection>
 
       <h3 className="panel-title">Seiten ({pageCount})</h3>
       <div className="thumbs">
-        {Array.from({ length: pageCount }, (_, i) => (
-          <button
-            key={i}
-            type="button"
-            className={`thumb${currentPage === i ? ' active' : ''}`}
-            onClick={() => onGotoPage(i)}
-          >
-            {thumbnails[i] ? (
-              <img src={thumbnails[i]!} alt={`Seite ${i + 1}`} />
-            ) : (
-              <div className="thumb-placeholder">{i + 1}</div>
-            )}
-            <span>{i + 1}</span>
-          </button>
-        ))}
+        {Array.from({ length: pageCount }, (_, i) => {
+          const slice = sliceByPage.get(i)
+          const topPct = slice ? Math.max(0, Math.min(100, slice.topRatio * 100)) : 0
+          const bottomPct = slice ? Math.max(0, Math.min(100, slice.bottomRatio * 100)) : 0
+          const heightPct = slice ? Math.max(2, bottomPct - topPct) : 0
+          return (
+            <button
+              key={i}
+              type="button"
+              className={`thumb${currentPage === i ? ' current' : ''}${slice ? ' in-view' : ''}`}
+              onClick={() => onGotoPage(i)}
+            >
+              <span className="thumb-frame">
+                {thumbnails[i] ? (
+                  <img src={thumbnails[i]!} alt={`Seite ${i + 1}`} />
+                ) : (
+                  <div className="thumb-placeholder">{i + 1}</div>
+                )}
+                {slice && (
+                  <span
+                    className="thumb-viewport"
+                    style={{ top: `${topPct}%`, height: `${heightPct}%` }}
+                    aria-hidden
+                  />
+                )}
+              </span>
+              <span>{i + 1}</span>
+            </button>
+          )
+        })}
       </div>
     </aside>
   )

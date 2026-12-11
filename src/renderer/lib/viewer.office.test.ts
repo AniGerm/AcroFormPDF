@@ -30,6 +30,8 @@ function ann(partial: Partial<Annotation> & Pick<Annotation, 'type' | 'rect'>): 
     points: [],
     strokeWidth: 2,
     stampKind: 'approved',
+    fillOpacity: 0.15,
+    arrowHead: 'triangle',
     ...partial,
   }
 }
@@ -187,6 +189,14 @@ describe('Office Viewer: Suche, Bookmarks, Annotationen', () => {
         type: 'note',
         rect: { x: 72, y: 450, width: 120, height: 36 },
         text: 'Kommentar Praxis',
+        noteStyle: 'box',
+      }),
+      ann({
+        type: 'note',
+        rect: { x: 320, y: 430, width: 170, height: 64 },
+        text: 'Fahnentext Stelle',
+        noteStyle: 'flag',
+        color: '#f76707',
       }),
       ann({
         type: 'textbox',
@@ -202,6 +212,7 @@ describe('Office Viewer: Suche, Bookmarks, Annotationen', () => {
     expect(extracted).toHaveLength(1)
     expect(extracted[0]!.value).toBe('bleibt')
     expect(await searchPdf(written, 'Kommentar')).toHaveLength(1)
+    expect(await searchPdf(written, 'Fahnentext')).toHaveLength(1)
     expect(await searchPdf(written, 'Textbox')).toHaveLength(1)
   })
 

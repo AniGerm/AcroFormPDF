@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import * as pdfjs from 'pdfjs-dist'
 import Toolbar from './components/Toolbar'
 import PdfCanvas from './components/PdfCanvas'
@@ -8,7 +9,13 @@ import DocTabs from './components/DocTabs'
 import NavPanel from './components/NavPanel'
 import ShortcutsModal from './components/ShortcutsModal'
 import SaveOptionsModal from './components/SaveOptionsModal'
-import { extractFields, evaluateCalculations, getPageSizes, writeDocument } from './lib/formIo'
+import {
+  extractFields,
+  evaluateCalculations,
+  getPageSizes,
+  resetFormValues,
+  writeDocument,
+} from './lib/formIo'
 import {
   normalizeFieldsForPdf,
   t2MetaDocument,
@@ -66,6 +73,8 @@ interface DocTab {
   annotations: Annotation[]
   meta: DocumentMeta
   dirty: boolean
+  /** Epoch ms of last successful save; null = never saved in this session. */
+  lastSavedAt: number | null
   viewRotation: 0 | 90 | 180 | 270
   history: HistoryStack
   clipboard: FormField[] | null
@@ -93,16 +102,52 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
   const [tabs, setTabs] = useState<DocTab[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
-  const [tool, setTool] = useState<ToolMode>('select')
+  const tabsRef = useRef(tabs)
+  tabsRef.current = tabs
+  const activeIdRef = useRef(activeId)
+  activeIdRef.current = activeId
+  const pendingQuitRef = useRef(true)
+  const beforeCloseBusyRef = useRef(false)
+  const [tool, setTool] = useState<ToolMode>('fill')
   const [zoom, setZoom] = useState(1.15)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null)
   const [pendingFavorite, setPendingFavorite] = useState<FormField | null>(null)
   const [sidebarTab, setSidebarTab] = useState<'fields' | 'marks' | 'favorites' | 'doc'>('fields')
+
+  /** Canvas/list selection: open matching sidebar tab and release editor focus so Entf works. */
+  const blurSidebarEditor = useCallback(() => {
+    const el = document.activeElement
+    if (el instanceof HTMLElement && el.closest('.sidebar')) el.blur()
+  }, [])
+  const selectFields = useCallback(
+    (ids: string[]) => {
+      setSelectedIds(ids)
+      if (ids.length > 0) {
+        setSidebarTab('fields')
+        blurSidebarEditor()
+      }
+    },
+    [blurSidebarEditor],
+  )
+  const selectAnnotation = useCallback(
+    (id: string | null) => {
+      setSelectedAnnotationId(id)
+      if (id) {
+        setSidebarTab('marks')
+        blurSidebarEditor()
+      }
+    },
+    [blurSidebarEditor],
+  )
   const [favorites, setFavorites] = useState<FavoriteField[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
-  const [savePrompt, setSavePrompt] = useState<{ saveAs: boolean } | null>(null)
+  const [savePrompt, setSavePrompt] = useState<{
+    saveAs: boolean
+    afterSave?: 'close-tab' | 'quit'
+    closeTabId?: string
+  } | null>(null)
   const [navOpen, setNavOpen] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -122,6 +167,9 @@ export default function App() {
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([])
   const [currentPage, setCurrentPage] = useState(0)
   const [scrollToPage, setScrollToPage] = useState<number | null>(null)
+  const [viewportSlices, setViewportSlices] = useState<
+    { pageIndex: number; topRatio: number; bottomRatio: number }[]
+  >([])
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
   const [analyzeRequestId, setAnalyzeRequestId] = useState(0)
@@ -200,6 +248,7 @@ export default function App() {
             annotations: [],
             meta: { ...DEFAULT_DOC_META },
             dirty: false,
+            lastSavedAt: null,
             viewRotation: 0,
             history: new HistoryStack(),
             clipboard: null,
@@ -229,6 +278,7 @@ export default function App() {
                 annotations: [],
                 meta: { ...DEFAULT_DOC_META },
                 dirty: false,
+                lastSavedAt: existing.lastSavedAt ?? null,
                 viewRotation: 0,
                 history: new HistoryStack(),
                 clipboard: null,
@@ -247,7 +297,13 @@ export default function App() {
         })
         setSelectedIds([])
         setSelectedAnnotationId(null)
-        setTool('select')
+        setTool('fill')
+        if (loaded.length) {
+          const paths = loaded
+            .map((d) => d.path)
+            .filter((p): p is string => typeof p === 'string' && p.length > 0)
+          if (paths.length) void window.acroform.recordRecentPdfs(paths)
+        }
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e))
       } finally {
@@ -312,8 +368,8 @@ export default function App() {
   )
 
   const save = useCallback(
-    async (saveAs: boolean, mode: SaveExportMode = 'pdf') => {
-      if (!active) return
+    async (saveAs: boolean, mode: SaveExportMode = 'pdf'): Promise<boolean> => {
+      if (!active) return false
       setBusy(true)
       setError(null)
       try {
@@ -336,7 +392,7 @@ export default function App() {
           // both PDF + meta into Name/Name.pdf + Name/Name_meta.json.
           if (saveAs || !path) {
             path = await window.acroform.savePdfDialog(active.name || 'formular.pdf', buffer)
-            if (!path) return
+            if (!path) return false
           }
           try {
             const packed = await window.acroform.writeMetaSubdir(
@@ -353,7 +409,7 @@ export default function App() {
                 ? metaErr.message
                 : 'PDF/Metadaten im Unterordner fehlgeschlagen',
             )
-            return
+            return false
           }
         } else {
           if (saveAs || !path) {
@@ -361,7 +417,7 @@ export default function App() {
           } else {
             path = await window.acroform.savePdf(path, buffer)
           }
-          if (!path) return
+          if (!path) return false
           if (mode === 'zip' && metaDoc.mapping.length > 0) {
             try {
               await window.acroform.writeT2Zip(path, buffer.slice(0), t2MetaJson(fields), suffix)
@@ -393,33 +449,125 @@ export default function App() {
         }
         // Keep in-memory fields (same IDs) so selection/editing still works after save.
         // Re-extracting would mint new IDs and leave the UI unable to edit the selection.
-        setTabs((prev) =>
-          prev.map((t) =>
-            t.id === active.id
-              ? {
-                  ...t,
-                  path,
-                  name: fileTitle(path),
-                  data: fresh,
-                  pageSizes: sizes,
-                  fields,
-                  annotations: [],
-                  // Chrome (header/footer/watermark) is baked into bytes — clear to avoid stacking.
-                  meta: { ...DEFAULT_DOC_META },
-                  dirty: false,
-                }
-              : t,
-          ),
+        // Mutate tabsRef before setTabs — React may defer the setState updater, and the
+        // quit/close save chain reads tabsRef immediately after await save().
+        const nextTabs = tabsRef.current.map((t) =>
+          t.id === active.id
+            ? {
+                ...t,
+                path,
+                name: fileTitle(path),
+                data: fresh,
+                pageSizes: sizes,
+                fields,
+                annotations: [],
+                // Chrome (header/footer/watermark) is baked into bytes — clear to avoid stacking.
+                meta: { ...DEFAULT_DOC_META },
+                dirty: false,
+                lastSavedAt: Date.now(),
+              }
+            : t,
         )
+        tabsRef.current = nextTabs
+        setTabs(nextTabs)
         setSelectedAnnotationId(null)
+        if (path) void window.acroform.recordRecentPdfs([path])
+        return true
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e))
+        return false
       } finally {
         setBusy(false)
       }
     },
     [active, settings.t2MetaSuffix],
   )
+
+  const removeTabById = useCallback((id: string) => {
+    setTabs((prev) => {
+      const next = prev.filter((t) => t.id !== id)
+      setActiveId((cur) => {
+        if (cur !== id) return cur
+        return next[next.length - 1]?.id ?? null
+      })
+      return next
+    })
+    if (activeIdRef.current === id) {
+      setSelectedIds([])
+      setSelectedAnnotationId(null)
+      setSearchHits([])
+      setActiveSearchIndex(-1)
+    }
+  }, [])
+
+  const beginSaveDirtyChain = useCallback(() => {
+    const dirty = tabsRef.current.filter((t) => t.dirty)
+    if (!dirty.length) {
+      void window.acroform.finishClose({ quit: pendingQuitRef.current })
+      return
+    }
+    const target = dirty[0]!
+    flushSync(() => setActiveId(target.id))
+    setSavePrompt({
+      saveAs: !target.path,
+      afterSave: 'quit',
+    })
+  }, [])
+
+  const tryCloseTab = useCallback(
+    async (id: string) => {
+      const doc = tabsRef.current.find((t) => t.id === id)
+      if (!doc) return
+      if (!doc.dirty) {
+        removeTabById(id)
+        return
+      }
+      if (id !== activeIdRef.current) {
+        flushSync(() => setActiveId(id))
+      }
+      const choice = await window.acroform.showUnsavedDialog()
+      if (choice === 'cancel') return
+      if (choice === 'discard') {
+        removeTabById(id)
+        return
+      }
+      setSavePrompt({
+        saveAs: !doc.path,
+        afterSave: 'close-tab',
+        closeTabId: id,
+      })
+    },
+    [removeTabById],
+  )
+
+  useEffect(() => {
+    return window.acroform.onBeforeClose(({ quit }) => {
+      if (beforeCloseBusyRef.current) return
+      beforeCloseBusyRef.current = true
+      void (async () => {
+        try {
+          const dirty = tabsRef.current.some((t) => t.dirty)
+          if (!dirty) {
+            await window.acroform.finishClose({ quit })
+            return
+          }
+          const choice = await window.acroform.showUnsavedDialog()
+          if (choice === 'cancel') {
+            await window.acroform.closePromptFinished()
+            return
+          }
+          if (choice === 'discard') {
+            await window.acroform.finishClose({ quit })
+            return
+          }
+          pendingQuitRef.current = quit
+          beginSaveDirtyChain()
+        } finally {
+          beforeCloseBusyRef.current = false
+        }
+      })()
+    })
+  }, [beginSaveDirtyChain])
 
   const replaceActiveBytes = useCallback(
     async (bytes: Uint8Array, markDirty = true) => {
@@ -467,20 +615,27 @@ export default function App() {
       } as Parameters<typeof pdfjs.getDocument>[0]).promise
       const thumbs: (string | null)[] = []
       const outlines = await extractBookmarks(pdf)
+      // Nav column ~220px; render for CSS width × DPR so HiDPI thumbs stay sharp.
+      const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2.5)
+      const targetCssWidth = 184
       for (let i = 1; i <= pdf.numPages; i++) {
         if (cancelled) return
         const page = await pdf.getPage(i)
-        const viewport = page.getViewport({ scale: 0.2 })
+        const base = page.getViewport({ scale: 1 })
+        const scale = Math.max(0.45, (targetCssWidth * dpr) / Math.max(1, base.width))
+        const viewport = page.getViewport({ scale })
         const canvas = document.createElement('canvas')
-        canvas.width = viewport.width
-        canvas.height = viewport.height
+        canvas.width = Math.max(1, Math.floor(viewport.width))
+        canvas.height = Math.max(1, Math.floor(viewport.height))
         const ctx = canvas.getContext('2d')
         if (!ctx) {
           thumbs.push(null)
           continue
         }
+        ctx.imageSmoothingEnabled = true
+        ctx.imageSmoothingQuality = 'high'
         await page.render({ canvasContext: ctx, viewport }).promise
-        thumbs.push(canvas.toDataURL('image/jpeg', 0.7))
+        thumbs.push(canvas.toDataURL('image/jpeg', 0.88))
       }
       if (!cancelled) {
         setThumbnails(thumbs)
@@ -509,8 +664,8 @@ export default function App() {
     [patchActive],
   )
   const changeAnnotations = useCallback(
-    (annotations: Annotation[]) => {
-      patchActive((t) => ({ ...t, annotations, dirty: true }))
+    (annotations: Annotation[], options?: { history?: boolean }) => {
+      patchActive((t) => ({ ...t, annotations, dirty: true }), options?.history !== false)
     },
     [patchActive],
   )
@@ -539,14 +694,7 @@ export default function App() {
           break
         case 'close-tab':
           if (!activeId) break
-          if (active?.dirty && !window.confirm('Ungespeicherte Änderungen verwerfen?')) break
-          setTabs((prev) => prev.filter((t) => t.id !== activeId))
-          setActiveId((id) => {
-            const rest = tabs.filter((t) => t.id !== id)
-            return rest[rest.length - 1]?.id ?? null
-          })
-          setSelectedIds([])
-          setSelectedAnnotationId(null)
+          await tryCloseTab(activeId)
           break
         case 'print':
           if (!active) break
@@ -700,6 +848,7 @@ export default function App() {
             annotations: [],
             meta: { ...DEFAULT_DOC_META },
             dirty: true,
+            lastSavedAt: null,
             viewRotation: 0,
             history: new HistoryStack(),
             clipboard: null,
@@ -740,6 +889,7 @@ export default function App() {
             annotations: [],
             meta: { ...DEFAULT_DOC_META },
             dirty: true,
+            lastSavedAt: null,
             viewRotation: 0,
             history: new HistoryStack(),
             clipboard: null,
@@ -980,6 +1130,7 @@ export default function App() {
                 annotations: [],
                 meta: { ...DEFAULT_DOC_META },
                 dirty: true,
+                lastSavedAt: null,
                 viewRotation: 0,
                 history: new HistoryStack(),
                 clipboard: null,
@@ -1017,7 +1168,29 @@ export default function App() {
       settings.snapToGrid,
       settings.t2MetaSuffix,
       tabs,
+      tryCloseTab,
     ],
+  )
+
+  const onFormButton = useCallback(
+    (field: FormField) => {
+      const action = field.buttonAction ?? 'none'
+      if (action === 'none') return
+      if (action === 'print') {
+        void handleMenu('print')
+        return
+      }
+      if (action === 'save') {
+        requestSave(false)
+        return
+      }
+      if (action === 'reset') {
+        patchActive((t) => ({ ...t, fields: resetFormValues(t.fields), dirty: true }))
+        return
+      }
+      patchActive((t) => ({ ...t, fields: evaluateCalculations(t.fields), dirty: true }))
+    },
+    [handleMenu, patchActive, requestSave],
   )
 
   useEffect(() => window.acroform.onMenuAction((a) => void handleMenu(a)), [handleMenu])
@@ -1059,6 +1232,7 @@ export default function App() {
         const inFieldEditor =
           !!target.closest('.form-grid') ||
           !!target.closest('.field-input') ||
+          !!target.closest('.ann-editor') ||
           !!target.closest('.options-table')
         if (inFieldEditor) return
         if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
@@ -1188,6 +1362,7 @@ export default function App() {
       <Toolbar
         fileName={active?.name ?? null}
         dirty={!!active?.dirty}
+        lastSavedAt={active?.lastSavedAt ?? null}
         tool={tool}
         zoom={zoom}
         canSave={!!active}
@@ -1218,19 +1393,7 @@ export default function App() {
           setFieldSuggestions([])
         }}
         onClose={(id) => {
-          const doc = tabs.find((t) => t.id === id)
-          if (doc?.dirty && !window.confirm('Ungespeicherte Änderungen verwerfen?')) return
-          setTabs((prev) => prev.filter((t) => t.id !== id))
-          if (activeId === id) {
-            setActiveId((cur) => {
-              const rest = tabs.filter((t) => t.id !== cur)
-              return rest[rest.length - 1]?.id ?? null
-            })
-            setSelectedIds([])
-            setSelectedAnnotationId(null)
-            setSearchHits([])
-            setActiveSearchIndex(-1)
-          }
+          void tryCloseTab(id)
         }}
         onNew={() => void openFiles()}
       />
@@ -1262,6 +1425,7 @@ export default function App() {
             setScrollToPage(i)
             setTimeout(() => setScrollToPage(null), 400)
           }}
+          viewportSlices={viewportSlices}
         />
 
         <main className="canvas-pane">
@@ -1322,13 +1486,14 @@ export default function App() {
                 searchHits={searchHits}
                 activeSearchIndex={activeSearchIndex}
                 onSelectSearchHit={goToSearchHit}
-                onSelect={setSelectedIds}
-                onSelectAnnotation={setSelectedAnnotationId}
+                onSelect={selectFields}
+                onSelectAnnotation={selectAnnotation}
                 onChangeFields={changeFields}
                 onChangeAnnotations={changeAnnotations}
                 onPlaceFavorite={pendingFavorite}
                 consumePlaceFavorite={() => setPendingFavorite(null)}
                 onPageVisible={setCurrentPage}
+                onViewportChange={setViewportSlices}
                 onDeleteSelected={() => void handleMenu('delete-selected')}
                 onCopySelected={() => void handleMenu('copy')}
                 onPasteSelected={() => void handleMenu('paste')}
@@ -1342,6 +1507,7 @@ export default function App() {
                 onToggleSuggestion={(index) =>
                   setFieldSuggestions((prev) => prev.filter((_, i) => i !== index))
                 }
+                onButtonAction={onFormButton}
               />
             </>
           )}
@@ -1355,8 +1521,8 @@ export default function App() {
           meta={active?.meta ?? DEFAULT_DOC_META}
           selectedIds={selectedIds}
           selectedAnnotationId={selectedAnnotationId}
-          onSelect={setSelectedIds}
-          onSelectAnnotation={setSelectedAnnotationId}
+          onSelect={selectFields}
+          onSelectAnnotation={selectAnnotation}
           onUpdateField={(id, patch) =>
             patchActive((t) => ({
               ...t,
@@ -1405,11 +1571,33 @@ export default function App() {
       <SaveOptionsModal
         open={!!savePrompt}
         hasPlaceholders={t2MetaDocument(active?.fields ?? []).mapping.length > 0}
-        onCancel={() => setSavePrompt(null)}
+        onCancel={() => {
+          const after = savePrompt?.afterSave
+          setSavePrompt(null)
+          if (after === 'quit') void window.acroform.closePromptFinished()
+        }}
         onConfirm={(mode) => {
           const as = savePrompt?.saveAs ?? false
+          const after = savePrompt?.afterSave
+          const tabId = savePrompt?.closeTabId
           setSavePrompt(null)
-          void save(as, mode)
+          void (async () => {
+            const ok = await save(as, mode)
+            if (!ok) return
+            if (after === 'close-tab' && tabId) {
+              const doc = tabsRef.current.find((t) => t.id === tabId)
+              if (doc && !doc.dirty) removeTabById(tabId)
+              return
+            }
+            if (after === 'quit') {
+              const dirty = tabsRef.current.filter((t) => t.dirty)
+              if (!dirty.length) {
+                await window.acroform.finishClose({ quit: pendingQuitRef.current })
+                return
+              }
+              beginSaveDirtyChain()
+            }
+          })()
         }}
       />
     </div>

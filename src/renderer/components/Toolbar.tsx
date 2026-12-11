@@ -1,8 +1,40 @@
+import type { LucideIcon } from 'lucide-react'
+import {
+  ArrowRight,
+  CheckSquare,
+  Circle,
+  CircleDot,
+  FileSearch,
+  Flag,
+  FolderOpen,
+  Highlighter,
+  List,
+  ListOrdered,
+  Minus,
+  MousePointer2,
+  NotebookPen,
+  PanelLeft,
+  PenLine,
+  Pencil,
+  Printer,
+  RectangleHorizontal,
+  Redo2,
+  Save,
+  Settings,
+  Stamp,
+  Strikethrough,
+  Type,
+  Underline,
+  Undo2,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react'
 import type { ToolMode } from '../../shared/types'
 
 interface Props {
   fileName: string | null
   dirty: boolean
+  lastSavedAt: number | null
   tool: ToolMode
   zoom: number
   canSave: boolean
@@ -20,39 +52,81 @@ interface Props {
   onAnalyze?: () => void
 }
 
-const TOOL_GROUPS: { id: ToolMode; label: string; title: string }[][] = [
+/** Bearbeiten stays highlighted for any placement/markup tool; only Befüllen is exclusive. */
+function isToolActive(current: ToolMode, id: ToolMode): boolean {
+  if (id === 'fill') return current === 'fill'
+  if (id === 'select') return current !== 'fill'
+  return current === id
+}
+
+const TOOL_GROUPS: { id: ToolMode; label: string; title: string; Icon: LucideIcon }[][] = [
   [
-    { id: 'select', label: 'Bearbeiten', title: 'Felder bearbeiten' },
-    { id: 'fill', label: 'Befüllen', title: 'Felder befüllen' },
+    { id: 'select', label: 'Bearbeiten', title: 'Felder bearbeiten', Icon: MousePointer2 },
+    { id: 'fill', label: 'Befüllen', title: 'Felder befüllen', Icon: Pencil },
   ],
   [
-    { id: 'text', label: 'Text', title: 'Textfeld' },
-    { id: 'dropdown', label: 'Liste', title: 'Dropdown' },
-    { id: 'listbox', label: 'Listbox', title: 'Listenfeld' },
-    { id: 'checkbox', label: 'Check', title: 'Checkbox' },
-    { id: 'radio', label: 'Radio', title: 'Radio' },
-    { id: 'button', label: 'Button', title: 'Schaltfläche' },
-    { id: 'signature', label: 'Signatur', title: 'Signaturfeld' },
+    { id: 'text', label: 'Text', title: 'Textfeld', Icon: Type },
+    { id: 'dropdown', label: 'Liste', title: 'Dropdown', Icon: List },
+    { id: 'listbox', label: 'Listbox', title: 'Listenfeld', Icon: ListOrdered },
+    {
+      id: 'checkbox',
+      label: 'Check',
+      title: 'Checkbox (mehrere unabhängig möglich)',
+      Icon: CheckSquare,
+    },
+    {
+      id: 'radio',
+      label: 'Radio',
+      title: 'Radio (eine Option aus derselben Gruppe)',
+      Icon: CircleDot,
+    },
+    {
+      id: 'button',
+      label: 'Button',
+      title: 'Schaltfläche (Push-Button: Drucken/Speichern/… — kein Datenfeld)',
+      Icon: RectangleHorizontal,
+    },
+    { id: 'signature', label: 'Signatur', title: 'Signaturfeld', Icon: PenLine },
   ],
   [
-    { id: 'highlight', label: 'Markieren', title: 'Highlighter' },
-    { id: 'underline', label: 'Unterstr.', title: 'Unterstreichen' },
-    { id: 'strike', label: 'Durchstr.', title: 'Durchstreichen' },
-    { id: 'note', label: 'Notiz', title: 'Notiz' },
-    { id: 'textbox', label: 'Textbox', title: 'Textannotation' },
-    { id: 'ink', label: 'Stift', title: 'Freihand' },
-    { id: 'rect', label: 'Rechteck', title: 'Rechteck' },
-    { id: 'ellipse', label: 'Ellipse', title: 'Ellipse' },
-    { id: 'arrow', label: 'Pfeil', title: 'Pfeil' },
-    { id: 'stamp', label: 'Stempel', title: 'Stempel' },
-    { id: 'redact', label: 'Schwärzen', title: 'Schwärzung' },
+    { id: 'highlight', label: 'Markieren', title: 'Highlighter', Icon: Highlighter },
+    { id: 'underline', label: 'Unterstr.', title: 'Unterstreichen', Icon: Underline },
+    { id: 'strike', label: 'Durchstr.', title: 'Durchstreichen', Icon: Strikethrough },
+    {
+      id: 'note',
+      label: 'Notiz',
+      title: 'Notizkasten ziehen — kurzer Klick setzt eine Fahne. Text danach direkt eintippen.',
+      Icon: NotebookPen,
+    },
+    {
+      id: 'flag',
+      label: 'Fahne',
+      title: 'Kommentar-Fahne an eine Stelle heften und sofort beschreiben.',
+      Icon: Flag,
+    },
+    { id: 'textbox', label: 'Textbox', title: 'Textannotation — nach dem Setzen direkt tippen', Icon: Type },
+    { id: 'ink', label: 'Stift', title: 'Freihand', Icon: Pencil },
+    { id: 'rect', label: 'Rechteck', title: 'Rechteck', Icon: RectangleHorizontal },
+    { id: 'ellipse', label: 'Ellipse', title: 'Ellipse', Icon: Circle },
+    { id: 'arrow', label: 'Pfeil', title: 'Pfeil', Icon: ArrowRight },
+    { id: 'stamp', label: 'Stempel', title: 'Stempel', Icon: Stamp },
+    { id: 'redact', label: 'Schwärzen', title: 'Schwärzung', Icon: Minus },
   ],
 ]
+
+function formatSavedAt(ts: number | null): string {
+  if (ts == null) return 'noch nicht gespeichert'
+  const d = new Date(ts)
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `gespeichert ${hh}:${mm}`
+}
 
 export default function Toolbar(props: Props) {
   const {
     fileName,
     dirty,
+    lastSavedAt,
     tool,
     zoom,
     canSave,
@@ -80,15 +154,31 @@ export default function Toolbar(props: Props) {
 
         <div className="toolbar-group">
           <button type="button" className="tool-btn" onClick={onToggleNav} title="Navigation">
-            Nav
+            <PanelLeft size={16} strokeWidth={1.75} aria-hidden />
+            <span className="label">Nav</span>
           </button>
-          <button type="button" className="tool-btn" onClick={onOpen}>
+          <button type="button" className="tool-btn" onClick={onOpen} title="Öffnen">
+            <FolderOpen size={16} strokeWidth={1.75} aria-hidden />
             <span className="label">Öffnen</span>
           </button>
-          <button type="button" className="tool-btn primary" onClick={onSave} disabled={!canSave}>
+          <button
+            type="button"
+            className={`tool-btn primary${dirty && canSave ? ' dirty' : ''}`}
+            onClick={onSave}
+            disabled={!canSave}
+            title="Speichern"
+          >
+            <Save size={16} strokeWidth={1.75} aria-hidden />
             <span className="label">Speichern</span>
           </button>
-          <button type="button" className="tool-btn" onClick={onPrint} disabled={!canSave}>
+          <button
+            type="button"
+            className="tool-btn"
+            onClick={onPrint}
+            disabled={!canSave}
+            title="Drucken"
+          >
+            <Printer size={16} strokeWidth={1.75} aria-hidden />
             <span className="label">Drucken</span>
           </button>
           <button
@@ -98,6 +188,7 @@ export default function Toolbar(props: Props) {
             disabled={!canSave}
             title="Formular analysieren — Textfelder für leere Zellen vorschlagen (Strg+Umschalt+A)"
           >
+            <FileSearch size={16} strokeWidth={1.75} aria-hidden />
             <span className="label">Analyse</span>
           </button>
         </div>
@@ -110,7 +201,8 @@ export default function Toolbar(props: Props) {
             disabled={!canUndo}
             title="Rückgängig"
           >
-            ↶
+            <Undo2 size={16} strokeWidth={1.75} aria-hidden />
+            <span className="label">Zurück</span>
           </button>
           <button
             type="button"
@@ -119,7 +211,8 @@ export default function Toolbar(props: Props) {
             disabled={!canRedo}
             title="Wiederholen"
           >
-            ↷
+            <Redo2 size={16} strokeWidth={1.75} aria-hidden />
+            <span className="label">Vor</span>
           </button>
         </div>
 
@@ -127,6 +220,8 @@ export default function Toolbar(props: Props) {
           <div className="file-meta" title={fileName}>
             {fileName}
             {dirty ? ' •' : ''}
+            {' · '}
+            {formatSavedAt(lastSavedAt)}
           </div>
         )}
 
@@ -136,23 +231,28 @@ export default function Toolbar(props: Props) {
           <button
             type="button"
             className="tool-btn"
+            title="Verkleinern"
             onClick={() => onZoom(Math.max(0.4, Math.round((zoom - 0.1) * 10) / 10))}
           >
-            −
+            <ZoomOut size={16} strokeWidth={1.75} aria-hidden />
+            <span className="label">−</span>
           </button>
-          <button type="button" className="tool-btn" onClick={() => onZoom(1.15)}>
+          <button type="button" className="tool-btn" title="Zoom zurücksetzen" onClick={() => onZoom(1.15)}>
             <span className="label">{Math.round(zoom * 100)}%</span>
           </button>
           <button
             type="button"
             className="tool-btn"
+            title="Vergrößern"
             onClick={() => onZoom(Math.min(4, Math.round((zoom + 0.1) * 10) / 10))}
           >
-            +
+            <ZoomIn size={16} strokeWidth={1.75} aria-hidden />
+            <span className="label">+</span>
           </button>
         </div>
 
-        <button type="button" className="tool-btn" onClick={onSettings}>
+        <button type="button" className="tool-btn" onClick={onSettings} title="Einstellungen">
+          <Settings size={16} strokeWidth={1.75} aria-hidden />
           <span className="label">Einstellungen</span>
         </button>
       </header>
@@ -161,18 +261,22 @@ export default function Toolbar(props: Props) {
         <div className="tools-scroll">
           {TOOL_GROUPS.map((group, gi) => (
             <div key={gi} className="toolbar-group">
-              {group.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className={`tool-btn${tool === t.id ? ' active' : ''}`}
-                  title={t.title}
-                  onClick={() => onTool(t.id)}
-                  disabled={!canSave && t.id !== 'select'}
-                >
-                  <span className="label">{t.label}</span>
-                </button>
-              ))}
+              {group.map((t) => {
+                const Icon = t.Icon
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`tool-btn${isToolActive(tool, t.id) ? ' active' : ''}`}
+                    title={t.title}
+                    onClick={() => onTool(t.id)}
+                    disabled={!canSave && t.id !== 'select'}
+                  >
+                    <Icon size={16} strokeWidth={1.75} aria-hidden />
+                    <span className="label">{t.label}</span>
+                  </button>
+                )
+              })}
             </div>
           ))}
         </div>

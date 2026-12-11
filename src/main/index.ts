@@ -8,6 +8,7 @@ import {
   saveSettings,
   loadFavorites,
   saveFavorites,
+  recordRecentPdfPaths,
 } from './store'
 import {
   checkForUpdates,
@@ -16,8 +17,8 @@ import {
   installUpdate,
   setGithubRepo,
 } from './updates'
-import { buildAppMenu } from './menu'
-import type { AppSettings, FavoriteField } from '../shared/types'
+import { buildAppMenu, rebuildAppMenu } from './menu'
+import type { AppSettings, FavoriteField, UnsavedDialogChoice } from '../shared/types'
 import { dataUrlToBytes, isJpegDataUrl } from '../shared/dataUrl'
 import { buildZip } from './zipStore'
 import { collectPdfPathsFromArgv } from './cliArgs'
@@ -33,6 +34,11 @@ if (process.platform === 'win32') {
 }
 
 let mainWindow: BrowserWindow | null = null
+let skipUnsavedCloseCheck = false
+/** Blocks duplicate close→prompt IPC (GNOME can emit window `close` twice). */
+let unsavedPromptActive = false
+/** Coalesce concurrent show-unsaved-dialog invokes into one message box. */
+let unsavedDialogInFlight: Promise<UnsavedDialogChoice> | null = null
 const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL
 /** PDFs waiting until the renderer subscribed / finished loading. */
 const pendingOpenPaths: string[] = []
@@ -105,6 +111,7 @@ function createWindow(): BrowserWindow {
     title: 'AcroForm PDF',
     backgroundColor: '#f5f5f7',
     show: false,
+    autoHideMenuBar: false,
     ...(icon ? { icon } : {}),
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     webPreferences: {
@@ -116,9 +123,31 @@ function createWindow(): BrowserWindow {
     },
   })
 
+  let revealed = false
+  // GNOME often maps the window, applies a saved size, and fires one unmaximize after maximize.
+  let resistStartupUnmaximize = 1
   const reveal = () => {
-    if (!win.isDestroyed() && !win.isVisible()) win.show()
+    if (win.isDestroyed() || revealed) return
+    revealed = true
+    // Maximized (not exclusive fullscreen): keeps the app menu bar visible on GNOME.
+    // show() first — maximize-before-show is often deferred/ignored until mapped.
+    win.setMenuBarVisibility(true)
+    win.show()
+    try {
+      win.maximize()
+    } catch {
+      /* ignore */
+    }
   }
+  win.on('unmaximize', () => {
+    if (resistStartupUnmaximize <= 0 || win.isDestroyed()) return
+    resistStartupUnmaximize -= 1
+    try {
+      win.maximize()
+    } catch {
+      /* ignore */
+    }
+  })
   win.once('ready-to-show', reveal)
   const showFallback = setTimeout(reveal, 2500)
   win.webContents.on('did-finish-load', () => {
@@ -136,6 +165,19 @@ function createWindow(): BrowserWindow {
   else void win.loadFile(path.join(__dirname, '../dist/index.html'))
 
   buildAppMenu(win)
+
+  win.on('close', (e) => {
+    if (skipUnsavedCloseCheck) {
+      skipUnsavedCloseCheck = false
+      unsavedPromptActive = false
+      return
+    }
+    e.preventDefault()
+    if (unsavedPromptActive) return
+    unsavedPromptActive = true
+    win.webContents.send('app-before-close', { quit: true })
+  })
+
   return win
 }
 
@@ -447,6 +489,56 @@ function registerIpc(): void {
     flushPendingOpenPaths()
     return true
   })
+
+  ipcMain.handle('show-unsaved-dialog', async (): Promise<UnsavedDialogChoice> => {
+    if (unsavedDialogInFlight) return unsavedDialogInFlight
+    unsavedDialogInFlight = (async () => {
+      try {
+        const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
+        const opts = {
+          type: 'warning' as const,
+          buttons: ['Speichern', 'Verwerfen', 'Abbrechen'],
+          defaultId: 0,
+          cancelId: 2,
+          noLink: true,
+          title: 'Ungespeicherte Änderungen',
+          message: 'Ungespeicherte Änderungen',
+          detail: 'Möchten Sie Ihre Änderungen speichern, bevor Sie fortfahren?',
+        }
+        const result = parent
+          ? await dialog.showMessageBox(parent, opts)
+          : await dialog.showMessageBox(opts)
+        if (result.response === 0) return 'save'
+        if (result.response === 1) return 'discard'
+        return 'cancel'
+      } finally {
+        unsavedDialogInFlight = null
+      }
+    })()
+    return unsavedDialogInFlight
+  })
+
+  ipcMain.handle('finish-close', (_e, options: { quit?: boolean } | undefined) => {
+    skipUnsavedCloseCheck = true
+    unsavedPromptActive = false
+    const quit = options?.quit !== false
+    if (quit) app.quit()
+    else mainWindow?.destroy()
+    return true
+  })
+
+  ipcMain.handle('close-prompt-finished', () => {
+    unsavedPromptActive = false
+    return true
+  })
+
+  ipcMain.handle('record-recent-pdfs', (_e, paths: unknown) => {
+    if (!Array.isArray(paths)) return loadSettings()
+    const cleaned = paths.filter((p): p is string => typeof p === 'string')
+    const settings = recordRecentPdfPaths(cleaned)
+    rebuildAppMenu(mainWindow)
+    return settings
+  })
 }
 
 if (gotSingleInstanceLock) {
@@ -467,6 +559,15 @@ if (gotSingleInstanceLock) {
     })
   })
 }
+
+app.on('before-quit', (e) => {
+  if (skipUnsavedCloseCheck) return
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  e.preventDefault()
+  if (unsavedPromptActive) return
+  unsavedPromptActive = true
+  mainWindow.webContents.send('app-before-close', { quit: true })
+})
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

@@ -6,6 +6,7 @@ import {
   evaluateCalculations,
   extractFields,
   getPageSizes,
+  resetFormValues,
   writeDocument,
   writeFields,
 } from './formIo'
@@ -269,6 +270,124 @@ describe('AcroForm Kern: schreiben → lesen', () => {
     const out = evaluateCalculations(fields)
     expect(byName(out, 'summe').value).toBe('40')
     expect(byName(out, 'schnitt').value).toBe('20')
+  })
+
+  it('resetFormValues leert Eingaben, lässt Read-only und Buttons und rechnet neu', () => {
+    const fields: FormField[] = [
+      field({
+        id: 'a',
+        name: 'betrag_a',
+        type: 'text',
+        pageIndex: 0,
+        rect: { x: 0, y: 0, width: 10, height: 10 },
+        value: '10',
+      }),
+      field({
+        id: 'lock',
+        name: 'hinweis',
+        type: 'text',
+        pageIndex: 0,
+        rect: { x: 0, y: 0, width: 10, height: 10 },
+        value: 'bleibt',
+        readOnly: true,
+      }),
+      field({
+        id: 'c',
+        name: 'flag',
+        type: 'checkbox',
+        pageIndex: 0,
+        rect: { x: 0, y: 0, width: 10, height: 10 },
+        checked: true,
+      }),
+      field({
+        id: 's',
+        name: 'summe',
+        type: 'text',
+        pageIndex: 0,
+        rect: { x: 0, y: 0, width: 10, height: 10 },
+        value: '10',
+        calculateFrom: ['betrag_a'],
+        calculateOp: 'SUM',
+      }),
+      field({
+        id: 'b',
+        name: 'btn_print',
+        type: 'button',
+        pageIndex: 0,
+        rect: { x: 0, y: 0, width: 10, height: 10 },
+        buttonLabel: 'Druck',
+        buttonAction: 'print',
+      }),
+    ]
+    const out = resetFormValues(fields)
+    expect(byName(out, 'betrag_a').value).toBe('')
+    expect(byName(out, 'hinweis').value).toBe('bleibt')
+    expect(byName(out, 'flag').checked).toBe(false)
+    expect(byName(out, 'summe').value).toBe('0')
+    expect(byName(out, 'btn_print').buttonAction).toBe('print')
+    expect(byName(out, 'btn_print').buttonLabel).toBe('Druck')
+  })
+
+  it('Button-Aktionen bleiben als PDF-Aktion und App-Kennung erhalten', async () => {
+    const source = await blankPdf()
+    const placed: FormField[] = [
+      field({
+        id: 'p',
+        name: 'btn_print',
+        type: 'button',
+        pageIndex: 0,
+        rect: { x: 72, y: 700, width: 80, height: 22 },
+        buttonLabel: 'Druck',
+        buttonAction: 'print',
+      }),
+      field({
+        id: 'r',
+        name: 'btn_reset',
+        type: 'button',
+        pageIndex: 0,
+        rect: { x: 72, y: 660, width: 80, height: 22 },
+        buttonLabel: 'Reset',
+        buttonAction: 'reset',
+      }),
+      field({
+        id: 'c',
+        name: 'btn_calc',
+        type: 'button',
+        pageIndex: 0,
+        rect: { x: 72, y: 620, width: 80, height: 22 },
+        buttonLabel: 'Rechnen',
+        buttonAction: 'calculate',
+      }),
+      field({
+        id: 's',
+        name: 'btn_save',
+        type: 'button',
+        pageIndex: 0,
+        rect: { x: 72, y: 580, width: 80, height: 22 },
+        buttonLabel: 'Speichern',
+        buttonAction: 'save',
+      }),
+    ]
+    const written = await writeFields(source, placed)
+    const buf = written.buffer.slice(
+      written.byteOffset,
+      written.byteOffset + written.byteLength,
+    ) as ArrayBuffer
+    const extracted = await extractFields(buf)
+    expect(byName(extracted, 'btn_print').buttonAction).toBe('print')
+    expect(byName(extracted, 'btn_reset').buttonAction).toBe('reset')
+    expect(byName(extracted, 'btn_calc').buttonAction).toBe('calculate')
+    expect(byName(extracted, 'btn_save').buttonAction).toBe('save')
+
+    const doc = await PDFDocument.load(buf)
+    const widget = doc.getForm().getButton('btn_print').acroField.getWidgets()[0]
+    const action = widget?.dict.lookup(PDFName.of('A'))
+    expect(action).toBeInstanceOf(PDFDict)
+    const kind = (action as PDFDict).lookup(PDFName.of('S'))
+    expect(kind).toBeInstanceOf(PDFName)
+    expect((kind as PDFName).decodeText()).toBe('Named')
+    const name = (action as PDFDict).lookup(PDFName.of('N'))
+    expect((name as PDFName).decodeText()).toBe('Print')
   })
 
   it('FDF/XFDF Export und Parse', () => {

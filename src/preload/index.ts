@@ -3,6 +3,7 @@ import type {
   AppSettings,
   FavoriteField,
   MenuAction,
+  UnsavedDialogChoice,
   UpdateStatus,
 } from '../shared/types'
 
@@ -90,6 +91,22 @@ const api = {
     const handler = (_: Electron.IpcRendererEvent, paths: string[]) => cb(paths)
     ipcRenderer.on('open-paths', handler)
     return () => ipcRenderer.removeListener('open-paths', handler)
+  },
+  showUnsavedDialog: (): Promise<UnsavedDialogChoice> =>
+    ipcRenderer.invoke('show-unsaved-dialog'),
+  finishClose: (options?: { quit?: boolean }): Promise<boolean> =>
+    ipcRenderer.invoke('finish-close', options),
+  closePromptFinished: (): Promise<boolean> =>
+    ipcRenderer.invoke('close-prompt-finished'),
+  recordRecentPdfs: (paths: string[]): Promise<AppSettings> =>
+    ipcRenderer.invoke('record-recent-pdfs', paths),
+  onBeforeClose: (
+    cb: (payload: { quit: boolean }) => void,
+  ): (() => void) => {
+    const handler = (_: Electron.IpcRendererEvent, payload: { quit: boolean }) =>
+      cb(payload)
+    ipcRenderer.on('app-before-close', handler)
+    return () => ipcRenderer.removeListener('app-before-close', handler)
   },
 }
 

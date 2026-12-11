@@ -1,5 +1,33 @@
 import { Menu, type BrowserWindow, app, shell } from 'electron'
+import fs from 'node:fs'
+import path from 'node:path'
 import type { MenuAction } from '../shared/types'
+import { loadSettings } from './store'
+
+function buildRecentMenuItems(win: BrowserWindow | null): Electron.MenuItemConstructorOptions[] {
+  const recents = loadSettings().recentPdfPaths.filter((p) => {
+    try {
+      return fs.existsSync(p)
+    } catch {
+      return false
+    }
+  })
+  if (!recents.length) {
+    return [{ label: 'Keine Einträge', enabled: false }]
+  }
+  return recents.map((filePath) => ({
+    label: path.basename(filePath),
+    toolTip: filePath,
+    click: () => {
+      if (!win || win.isDestroyed()) return
+      win.webContents.send('open-paths', [filePath])
+    },
+  }))
+}
+
+export function rebuildAppMenu(win: BrowserWindow | null): void {
+  buildAppMenu(win)
+}
 
 export function buildAppMenu(win: BrowserWindow | null): void {
   const send = (action: MenuAction) => {
@@ -31,6 +59,7 @@ export function buildAppMenu(win: BrowserWindow | null): void {
       label: 'Datei',
       submenu: [
         { label: 'Öffnen…', accelerator: 'CmdOrCtrl+O', click: () => send('open') },
+        { label: 'Zuletzt geöffnet', submenu: buildRecentMenuItems(win) },
         { label: 'Speichern', accelerator: 'CmdOrCtrl+S', click: () => send('save') },
         {
           label: 'Speichern unter…',

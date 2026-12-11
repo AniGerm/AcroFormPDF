@@ -34,6 +34,15 @@ import {
   defaultFieldName,
   snapRect,
 } from '../../shared/types'
+import {
+  NOTE_FLAG_COLOR,
+  arrowHeadPoints,
+  arrowLineInBox,
+  defaultFillOpacity,
+  noteStyleOf,
+  stampDisplayLabel,
+  withAnnotationDefaults,
+} from '../lib/annotationUtils'
 import { cssFontFamily, cssFontWeight, normalizeTextStyle } from '../lib/textStyle'
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker
@@ -62,10 +71,13 @@ interface Props {
   onSelect: (ids: string[]) => void
   onSelectAnnotation: (id: string | null) => void
   onChangeFields: (fields: FormField[]) => void
-  onChangeAnnotations: (annotations: Annotation[]) => void
+  onChangeAnnotations: (annotations: Annotation[], options?: { history?: boolean }) => void
   onPlaceFavorite?: FormField | null
   consumePlaceFavorite?: () => void
   onPageVisible?: (pageIndex: number) => void
+  onViewportChange?: (
+    slices: { pageIndex: number; topRatio: number; bottomRatio: number }[],
+  ) => void
   onDeleteSelected?: () => void
   onCopySelected?: () => void
   onPasteSelected?: () => void
@@ -78,6 +90,8 @@ interface Props {
   fieldSuggestions?: { pageIndex: number; rect: PdfRect }[]
   onFieldSuggestions?: (suggestions: { pageIndex: number; rect: PdfRect }[]) => void
   onToggleSuggestion?: (index: number) => void
+  /** Fill-mode click on a push button (print, save, reset, calculate). */
+  onButtonAction?: (field: FormField) => void
 }
 
 interface CtxMenu {
@@ -115,6 +129,7 @@ const FIELD_TOOLS: ToolMode[] = [
 const ANN_TOOLS: ToolMode[] = [
   'highlight',
   'note',
+  'flag',
   'underline',
   'strike',
   'rect',
@@ -125,6 +140,38 @@ const ANN_TOOLS: ToolMode[] = [
   'redact',
 ]
 const HANDLES: Handle[] = ['nw', 'ne', 'sw', 'se']
+/** Default click size for checkbox/radio (PDF points / screen px at zoom 1). */
+const TOGGLE_SIZE = 20
+
+/** Keep checkbox/radio widgets square while resizing from a corner handle. */
+function squareResizeScreen(
+  screen: { left: number; top: number; width: number; height: number },
+  handle: Handle,
+  sdx: number,
+  sdy: number,
+  min = 10,
+): { left: number; top: number; width: number; height: number } {
+  let left = screen.left
+  let top = screen.top
+  let w = screen.width
+  let h = screen.height
+  if (handle.includes('e')) w = Math.max(min, screen.width + sdx)
+  if (handle.includes('s')) h = Math.max(min, screen.height + sdy)
+  if (handle.includes('w')) {
+    w = Math.max(min, screen.width - sdx)
+    left = screen.left + sdx
+  }
+  if (handle.includes('n')) {
+    h = Math.max(min, screen.height - sdy)
+    top = screen.top + sdy
+  }
+  const side = Math.max(min, Math.abs(sdx) >= Math.abs(sdy) ? w : h)
+  if (handle.includes('w')) left = screen.left + screen.width - side
+  if (handle.includes('n')) top = screen.top + screen.height - side
+  if (!handle.includes('w')) left = screen.left
+  if (!handle.includes('n')) top = screen.top
+  return { left, top, width: side, height: side }
+}
 
 function pdfPointToScreen(p: PdfPoint, pageH: number, scale: number) {
   return { x: p.x * scale, y: (pageH - p.y) * scale }
@@ -151,7 +198,16 @@ function pointsBBox(pts: PdfPoint[]): PdfRect {
 }
 
 function annTypeFromTool(tool: ToolMode): AnnotationType {
+  if (tool === 'flag') return 'note'
   return tool as AnnotationType
+}
+
+function fitRectOnPage(rect: PdfRect, pageW: number, pageH: number): PdfRect {
+  const width = Math.min(Math.max(12, rect.width), Math.max(12, pageW - 12))
+  const height = Math.min(Math.max(12, rect.height), Math.max(12, pageH - 12))
+  const x = Math.min(Math.max(4, rect.x), Math.max(4, pageW - width - 4))
+  const y = Math.min(Math.max(4, rect.y), Math.max(4, pageH - height - 4))
+  return { x, y, width, height }
 }
 
 function defaultAnnColor(type: AnnotationType): string {
@@ -171,11 +227,76 @@ function defaultAnnColor(type: AnnotationType): string {
   return map[type] ?? '#ffe066'
 }
 
-function annVisualClass(type: AnnotationType): string {
-  if (type === 'note') return ' note'
-  if (type === 'textbox') return ' textbox'
-  if (type === 'stamp') return ' stamp'
+function buttonFillTitle(action: FormField['buttonAction'] | undefined): string {
+  switch (action) {
+    case 'print':
+      return 'Drucken'
+    case 'save':
+      return 'Speichern'
+    case 'reset':
+      return 'Felder zurücksetzen'
+    case 'calculate':
+      return 'Berechnung ausführen'
+    default:
+      return 'Schaltfläche ohne Aktion'
+  }
+}
+
+function annVisualClass(ann: Annotation): string {
+  if (ann.type === 'note') return noteStyleOf(ann) === 'flag' ? ' note flag' : ' note'
+  if (ann.type === 'textbox') return ' textbox'
+  if (ann.type === 'stamp') return ' stamp'
   return ''
+}
+
+function annPlaceholder(ann: Annotation): string {
+  if (ann.type === 'textbox') return 'Text…'
+  if (noteStyleOf(ann) === 'flag') return 'Kommentar…'
+  return 'Notiz…'
+}
+
+function AnnInlineText({
+  annId,
+  text,
+  placeholder,
+  editing,
+  onChange,
+  onDone,
+}: {
+  annId: string
+  text: string
+  placeholder: string
+  editing: boolean
+  onChange: (text: string) => void
+  onDone: () => void
+}) {
+  if (!editing) {
+    return (
+      <span className={`ann-text${text.trim() ? '' : ' is-placeholder'}`}>
+        {text.trim() ? text : placeholder}
+      </span>
+    )
+  }
+  return (
+    <textarea
+      className="ann-editor"
+      data-ann-id={annId}
+      value={text}
+      placeholder={placeholder}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={onDone}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.currentTarget.blur()
+        }
+      }}
+    />
+  )
 }
 
 export default function PdfCanvas({
@@ -203,6 +324,7 @@ export default function PdfCanvas({
   onPlaceFavorite,
   consumePlaceFavorite,
   onPageVisible,
+  onViewportChange,
   onDeleteSelected,
   onCopySelected,
   onPasteSelected,
@@ -214,6 +336,7 @@ export default function PdfCanvas({
   fieldSuggestions = [],
   onFieldSuggestions,
   onToggleSuggestion,
+  onButtonAction,
 }: Props) {
   const [pageCount, setPageCount] = useState(0)
   const [gridsVersion, setGridsVersion] = useState(0)
@@ -236,6 +359,7 @@ export default function PdfCanvas({
     points: { x: number; y: number }[]
   } | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingAnnId, setEditingAnnId] = useState<string | null>(null)
   const [ctxMenu, setCtxMenu] = useState<CtxMenu | null>(null)
   const [snapGuides, setSnapGuides] = useState<{
     pageIndex: number
@@ -245,10 +369,14 @@ export default function PdfCanvas({
   const annsRef = useRef(annotations)
   const selectedIdsRef = useRef(selectedIds)
   const editingIdRef = useRef(editingId)
+  const editingAnnIdRef = useRef(editingAnnId)
+  const annPress = useRef<{ id: string; x: number; y: number; handle: boolean } | null>(null)
+  const textHistFor = useRef<string | null>(null)
   fieldsRef.current = fields
   annsRef.current = annotations
   selectedIdsRef.current = selectedIds
   editingIdRef.current = editingId
+  editingAnnIdRef.current = editingAnnId
 
   useEffect(() => {
     let cancelled = false
@@ -412,6 +540,51 @@ export default function PdfCanvas({
     return () => obs.disconnect()
   }, [pageCount, pageSizes.length, onPageVisible])
 
+  useEffect(() => {
+    if (!onViewportChange) return
+    const pagesRoot = pageRefs.current.find(Boolean)?.parentElement
+    const pane =
+      (pagesRoot?.closest('.canvas-pane') as HTMLElement | null) ??
+      (document.querySelector('.canvas-pane') as HTMLElement | null)
+    if (!pane) return
+
+    let raf = 0
+    const measure = () => {
+      raf = 0
+      const paneRect = pane.getBoundingClientRect()
+      const slices: { pageIndex: number; topRatio: number; bottomRatio: number }[] = []
+      pageRefs.current.forEach((el, i) => {
+        if (!el) return
+        const r = el.getBoundingClientRect()
+        if (r.height <= 0) return
+        const visibleTop = Math.max(r.top, paneRect.top)
+        const visibleBottom = Math.min(r.bottom, paneRect.bottom)
+        if (visibleBottom <= visibleTop + 1) return
+        const topRatio = (visibleTop - r.top) / r.height
+        const bottomRatio = (visibleBottom - r.top) / r.height
+        slices.push({
+          pageIndex: i,
+          topRatio: Math.max(0, Math.min(1, topRatio)),
+          bottomRatio: Math.max(0, Math.min(1, bottomRatio)),
+        })
+      })
+      onViewportChange(slices)
+    }
+    const schedule = () => {
+      if (raf) return
+      raf = requestAnimationFrame(measure)
+    }
+
+    schedule()
+    pane.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('resize', schedule)
+    return () => {
+      if (raf) cancelAnimationFrame(raf)
+      pane.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', schedule)
+    }
+  }, [onViewportChange, pageCount, pageSizes.length, zoom, viewRotation, data])
+
   const localPoint = (pageIndex: number, clientX: number, clientY: number) => {
     const el = pageRefs.current[pageIndex]
     if (!el) return { x: 0, y: 0 }
@@ -461,6 +634,32 @@ export default function PdfCanvas({
     (next: Annotation[]) => onChangeAnnotations(next),
     [onChangeAnnotations],
   )
+
+  const setAnnText = useCallback(
+    (id: string, text: string) => {
+      const history = textHistFor.current !== id
+      textHistFor.current = id
+      onChangeAnnotations(
+        annsRef.current.map((a) => (a.id === id ? { ...a, text } : a)),
+        { history },
+      )
+    },
+    [onChangeAnnotations],
+  )
+
+  useEffect(() => {
+    if (!editingAnnId) {
+      textHistFor.current = null
+      return
+    }
+    const el = document.querySelector<HTMLTextAreaElement>(
+      `textarea.ann-editor[data-ann-id="${editingAnnId}"]`,
+    )
+    if (!el || document.activeElement === el) return
+    el.focus()
+    const n = el.value.length
+    el.setSelectionRange(n, n)
+  }, [editingAnnId])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -549,18 +748,22 @@ export default function PdfCanvas({
     pageIndex: number,
     rect: Annotation['rect'],
     text = '',
+    noteStyle?: Annotation['noteStyle'],
   ): Annotation => ({
     id: createAnnotationId(),
     type,
     pageIndex,
     rect: snap(rect, pageIndex).rect,
-    color: defaultAnnColor(type),
+    color: noteStyle === 'flag' ? NOTE_FLAG_COLOR : defaultAnnColor(type),
     text,
     author: authorName,
     createdAt: new Date().toISOString(),
     points: [],
-    strokeWidth: 2,
+    strokeWidth: type === 'underline' || type === 'strike' ? 2 : type === 'stamp' ? 2 : 2,
     stampKind: type === 'stamp' ? 'approved' : 'custom',
+    fillOpacity: defaultFillOpacity(type),
+    arrowHead: 'triangle',
+    noteStyle: type === 'note' ? (noteStyle === 'flag' ? 'flag' : 'box') : undefined,
   })
 
   const onPointerDownField = (e: React.PointerEvent, field: FormField, handle?: Handle) => {
@@ -584,6 +787,8 @@ export default function PdfCanvas({
         commitFields(fieldsRef.current.map((x) => (x.id === field.id ? { ...x, value: val } : x)))
       } else if (field.type === 'text' || field.type === 'dropdown' || field.type === 'listbox') {
         setEditingId(field.id)
+      } else if (field.type === 'button') {
+        onButtonAction?.(field)
       }
       return
     }
@@ -611,9 +816,17 @@ export default function PdfCanvas({
 
   const onPointerDownAnn = (e: React.PointerEvent, ann: Annotation, handle?: Handle) => {
     e.stopPropagation()
+    annPress.current = { id: ann.id, x: e.clientX, y: e.clientY, handle: !!handle }
+    const typingHere =
+      editingAnnIdRef.current === ann.id &&
+      (ann.type === 'note' || ann.type === 'textbox') &&
+      !handle
+    if (typingHere) return
     e.preventDefault()
     onSelect([])
     onSelectAnnotation(ann.id)
+    // Allow move/resize in any tool (except fill for accidental drags while filling forms).
+    if (tool === 'fill' && !handle) return
     const pts = ann.type === 'ink' ? ann.points.map((p) => ({ ...p })) : undefined
     drag.current = {
       kind: handle && ann.type !== 'ink' ? 'resize-ann' : 'move-ann',
@@ -633,13 +846,14 @@ export default function PdfCanvas({
     if (e.button !== 0) return
     const pt = localPoint(pageIndex, e.clientX, e.clientY)
     setEditingId(null)
+    setEditingAnnId(null)
 
     if (onPlaceFavorite && tool === 'select') {
       const pageH = pageSizes[pageIndex]?.height ?? 842
       const fav = onPlaceFavorite
       const small = fav.type === 'checkbox' || fav.type === 'radio'
-      const width = small ? 16 : 140
-      const height = small ? 16 : fav.multiline ? 48 : 22
+      const width = small ? TOGGLE_SIZE : 140
+      const height = small ? TOGGLE_SIZE : fav.multiline ? 48 : 22
       const rect = placeInCell(
         screenRectToPdf(
           { left: pt.x, top: pt.y, width: width * zoom, height: height * zoom },
@@ -758,18 +972,25 @@ export default function PdfCanvas({
             }
             if (!d.handle) return f
             const screen = pdfRectToScreen(o, pageH, 1)
-            let { left, top, width: w, height: h } = screen
             const sdx = (e.clientX - d.startX) / zoom
             const sdy = (e.clientY - d.startY) / zoom
-            if (d.handle.includes('e')) w = Math.max(8, screen.width + sdx)
-            if (d.handle.includes('s')) h = Math.max(8, screen.height + sdy)
-            if (d.handle.includes('w')) {
-              w = Math.max(8, screen.width - sdx)
-              left = screen.left + sdx
-            }
-            if (d.handle.includes('n')) {
-              h = Math.max(8, screen.height - sdy)
-              top = screen.top + sdy
+            let left = screen.left
+            let top = screen.top
+            let w = screen.width
+            let h = screen.height
+            if (f.type === 'checkbox' || f.type === 'radio') {
+              ;({ left, top, width: w, height: h } = squareResizeScreen(screen, d.handle, sdx, sdy))
+            } else {
+              if (d.handle.includes('e')) w = Math.max(8, screen.width + sdx)
+              if (d.handle.includes('s')) h = Math.max(8, screen.height + sdy)
+              if (d.handle.includes('w')) {
+                w = Math.max(8, screen.width - sdx)
+                left = screen.left + sdx
+              }
+              if (d.handle.includes('n')) {
+                h = Math.max(8, screen.height - sdy)
+                top = screen.top + sdy
+              }
             }
             const raw = screenRectToPdf({ left, top, width: w, height: h }, pageH, 1)
             return { ...f, rect: snap(raw, d.pageIndex, d.ids).rect }
@@ -817,9 +1038,25 @@ export default function PdfCanvas({
       }
     }
 
+    const startAnnEditFromClick = (
+      e: PointerEvent,
+      press: { id: string; x: number; y: number; handle: boolean } | null,
+    ) => {
+      if (!press || press.handle) return
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5) return
+      const ann = annsRef.current.find((a) => a.id === press.id)
+      if (!ann || (ann.type !== 'note' && ann.type !== 'textbox')) return
+      setEditingAnnId(ann.id)
+    }
+
     const onUp = (e: PointerEvent) => {
       const d = drag.current
-      if (!d) return
+      const press = annPress.current
+      annPress.current = null
+      if (!d) {
+        startAnnEditFromClick(e, press)
+        return
+      }
 
       const pageH = pageSizes[d.pageIndex]?.height ?? 842
 
@@ -836,31 +1073,62 @@ export default function PdfCanvas({
         setInkPreview(null)
       } else if (d.kind === 'draw' && d.drawStart) {
         const pt = localPoint(d.pageIndex, e.clientX, e.clientY)
-        const left = Math.min(d.drawStart.x, pt.x)
-        const top = Math.min(d.drawStart.y, pt.y)
+        let left = Math.min(d.drawStart.x, pt.x)
+        let top = Math.min(d.drawStart.y, pt.y)
         let width = Math.abs(pt.x - d.drawStart.x)
         let height = Math.abs(pt.y - d.drawStart.y)
 
         if (FIELD_TOOLS.includes(tool)) {
           const small = tool === 'checkbox' || tool === 'radio'
-          if (width < 8) width = (small ? 16 : 120) * zoom
-          if (height < 8) height = (small ? 16 : tool === 'listbox' ? 64 : 22) * zoom
+          if (small) {
+            if (width < 8 && height < 8) {
+              width = TOGGLE_SIZE * zoom
+              height = TOGGLE_SIZE * zoom
+            } else {
+              const side = Math.max(TOGGLE_SIZE * zoom * 0.75, Math.max(width, height))
+              width = side
+              height = side
+            }
+          } else {
+            if (width < 8) width = 120 * zoom
+            if (height < 8) height = (tool === 'listbox' ? 64 : 22) * zoom
+          }
           const type = tool as FormField['type']
           const field = makeField(type, d.pageIndex, screenRectToPdf({ left, top, width, height }, pageH, zoom))
           commitFields([...fieldsRef.current, field])
           onSelect([field.id])
           onSelectAnnotation(null)
         } else if (ANN_TOOLS.includes(tool)) {
-          if (width < 8) width = (tool === 'note' || tool === 'textbox' ? 140 : 80) * zoom
-          if (height < 8) height = (tool === 'note' ? 48 : tool === 'textbox' ? 28 : 18) * zoom
+          const tiny = width < 18 && height < 18
           const type = annTypeFromTool(tool)
-          let text = ''
-          if (type === 'note') text = prompt('Notiztext:', 'Notiz') ?? 'Notiz'
-          if (type === 'textbox') text = prompt('Text:', 'Text') ?? 'Text'
-          const ann = makeAnnotation(type, d.pageIndex, screenRectToPdf({ left, top, width, height }, pageH, zoom), text)
+          let noteStyle: Annotation['noteStyle']
+          if (tool === 'flag' || (tool === 'note' && tiny)) {
+            noteStyle = 'flag'
+            if (tiny) {
+              left = d.drawStart.x
+              top = d.drawStart.y
+              width = 176 * zoom
+              height = 72 * zoom
+            } else {
+              width = Math.max(width, 140 * zoom)
+              height = Math.max(height, 56 * zoom)
+            }
+          } else if (tool === 'note' || tool === 'textbox') {
+            if (width < 8) width = 150 * zoom
+            if (height < 8) height = (tool === 'note' ? 56 : 32) * zoom
+            if (tool === 'note') noteStyle = 'box'
+          } else {
+            if (width < 8) width = 80 * zoom
+            if (height < 8) height = (tool === 'arrow' ? 48 : 24) * zoom
+          }
+          const pageW = pageSizes[d.pageIndex]?.width ?? 595
+          let pdfRect = screenRectToPdf({ left, top, width, height }, pageH, zoom)
+          if (type === 'note' || type === 'textbox') pdfRect = fitRectOnPage(pdfRect, pageW, pageH)
+          const ann = makeAnnotation(type, d.pageIndex, pdfRect, '', noteStyle)
           commitAnns([...annsRef.current, ann])
           onSelect([])
           onSelectAnnotation(ann.id)
+          if (type === 'note' || type === 'textbox') setEditingAnnId(ann.id)
         }
         setDrawPreview(null)
       } else if (d.kind === 'move' || d.kind === 'resize') {
@@ -878,6 +1146,7 @@ export default function PdfCanvas({
             a.id === d.annId ? { ...a, rect: snap(a.rect, d.pageIndex).rect } : a,
           ),
         )
+        if (d.kind === 'move-ann') startAnnEditFromClick(e, press)
       }
 
       setSnapGuides(null)
@@ -906,35 +1175,64 @@ export default function PdfCanvas({
   ])
 
   const pages = Array.from({ length: pageCount || pageSizes.length }, (_, i) => i)
+  const ctxAnn =
+    ctxMenu?.kind === 'ann' && ctxMenu.annId
+      ? annotations.find((a) => a.id === ctxMenu.annId) ?? null
+      : null
 
   const renderAnn = (a: Annotation, pageH: number) => {
-    const screen = pdfRectToScreen(a.rect, pageH, zoom)
-    const selected = selectedAnnotationId === a.id
-    const type = a.type
+    const ann = withAnnotationDefaults(a)
+    const screen = pdfRectToScreen(ann.rect, pageH, zoom)
+    const selected = selectedAnnotationId === ann.id
+    const type = ann.type
+    const sw = Math.max(1, ann.strokeWidth)
+    const fillA = Math.max(0, Math.min(1, ann.fillOpacity))
+    const hex = ann.color || '#1971c2'
+    const flag = type === 'note' && noteStyleOf(ann) === 'flag'
+    const editing = editingAnnId === ann.id
+    const showCallout = !flag || editing || selected || ann.text.trim().length > 0
     const style: CSSProperties = {
       left: screen.left,
       top: screen.top,
       width: screen.width,
       height: screen.height,
     }
-    if (type === 'highlight') style.background = `${a.color}99`
-    else if (type === 'note' || type === 'textbox') style.background = a.color || '#fff3bf'
-    else if (type === 'redact') style.background = a.color
-    else if (type === 'underline') {
-      style.borderBottom = `2px solid ${a.color}`
+    if (type === 'highlight') {
+      const alpha = Math.round(fillA * 255)
+        .toString(16)
+        .padStart(2, '0')
+      style.background = `${hex}${alpha}`
+      style.border = 'none'
+    } else if (flag) {
       style.background = 'transparent'
+      style.border = 'none'
+      style.boxShadow = 'none'
+    } else if (type === 'note' || type === 'textbox') style.background = ann.color || '#fff3bf'
+    else if (type === 'redact') style.background = ann.color
+    else if (type === 'underline') {
+      style.borderBottom = `${sw}px solid ${hex}`
+      style.background = 'transparent'
+      style.borderTop = 'none'
+      style.borderLeft = 'none'
+      style.borderRight = 'none'
     } else if (type === 'strike') {
-      style.background = `linear-gradient(transparent 45%, ${a.color} 45%, ${a.color} 55%, transparent 55%)`
-    } else if (type === 'rect' || type === 'ellipse' || type === 'arrow') {
-      style.background = `${a.color}22`
-      style.border = `${Math.max(2, a.strokeWidth)}px solid ${a.color}`
-      style.boxShadow = `0 0 0 1px ${a.color}55`
-      if (type === 'ellipse') style.borderRadius = '50%'
-      if (type === 'arrow') style.color = a.color
+      style.background = `linear-gradient(transparent 45%, ${hex} 45%, ${hex} 55%, transparent 55%)`
+      style.border = 'none'
+    } else if (type === 'rect') {
+      style.background = fillA > 0 ? `${hex}${Math.round(fillA * 255).toString(16).padStart(2, '0')}` : 'transparent'
+      style.border = `${sw}px solid ${hex}`
+    } else if (type === 'ellipse') {
+      style.background = fillA > 0 ? `${hex}${Math.round(fillA * 255).toString(16).padStart(2, '0')}` : 'transparent'
+      style.border = `${sw}px solid ${hex}`
+      style.borderRadius = '50%'
+    } else if (type === 'arrow') {
+      style.background = 'transparent'
+      style.border = 'none'
+      style.overflow = 'visible'
     } else if (type === 'stamp') {
-      style.background = `${a.color}22`
-      style.border = `2px solid ${a.color}`
-      style.color = a.color
+      style.background = `${hex}22`
+      style.border = `${sw}px solid ${hex}`
+      style.color = hex
       style.fontWeight = 700
       style.fontSize = 11
     } else if (type === 'ink') {
@@ -943,31 +1241,63 @@ export default function PdfCanvas({
       style.overflow = 'visible'
     }
 
-    const label =
-      type === 'stamp'
-        ? a.stampKind === 'approved'
-          ? 'GENEHMIGT'
-          : a.stampKind.toUpperCase()
-        : a.text
-
     return (
       <div
-        key={a.id}
-        className={`ann-box${selected ? ' selected' : ''}${annVisualClass(type)}`}
+        key={ann.id}
+        className={`ann-box${selected ? ' selected' : ''}${annVisualClass(ann)}${flag && showCallout ? ' open' : ''}${type === 'arrow' || type === 'rect' || type === 'ellipse' ? ' ann-shape' : ''}`}
         style={style}
-        onPointerDown={(ev) => onPointerDownAnn(ev, a)}
-        onContextMenu={(ev) => openAnnMenu(ev, a)}
+        onPointerDown={(ev) => onPointerDownAnn(ev, ann)}
+        onContextMenu={(ev) => openAnnMenu(ev, ann)}
         onDoubleClick={(ev) => {
           ev.stopPropagation()
           if (type === 'note' || type === 'textbox') {
-            const t = prompt('Text:', a.text)
+            setEditingAnnId(ann.id)
+            return
+          }
+          if (type === 'stamp' && ann.stampKind === 'custom') {
+            const t = prompt('Stempeltext:', ann.text || 'STEMPEL')
             if (t != null) {
-              commitAnns(annsRef.current.map((x) => (x.id === a.id ? { ...x, text: t } : x)))
+              commitAnns(annsRef.current.map((x) => (x.id === ann.id ? { ...x, text: t } : x)))
             }
           }
         }}
       >
-        {type === 'ink' && a.points.length > 1 && (
+        {type === 'arrow' && screen.width > 1 && screen.height > 1 && (
+          <svg
+            className="ann-arrow-svg"
+            width={Math.max(1, screen.width)}
+            height={Math.max(1, screen.height)}
+            style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }}
+          >
+            {(() => {
+              const { x1, y1, x2, y2 } = arrowLineInBox(screen.width, screen.height)
+              const headLen = Math.max(8, sw * 3.2)
+              const head =
+                ann.arrowHead === 'triangle' ? arrowHeadPoints(x1, y1, x2, y2, headLen) : null
+              const lineEnd = head ? head.shaftEnd : { x: x2, y: y2 }
+              return (
+                <>
+                  <line
+                    x1={x1}
+                    y1={y1}
+                    x2={lineEnd.x}
+                    y2={lineEnd.y}
+                    stroke={hex}
+                    strokeWidth={sw}
+                    strokeLinecap="butt"
+                  />
+                  {head && (
+                    <polygon
+                      points={`${head.tip.x},${head.tip.y} ${head.left.x},${head.left.y} ${head.right.x},${head.right.y}`}
+                      fill={hex}
+                    />
+                  )}
+                </>
+              )
+            })()}
+          </svg>
+        )}
+        {type === 'ink' && ann.points.length > 1 && (
           <svg
             width={Math.max(1, screen.width)}
             height={Math.max(1, screen.height)}
@@ -981,11 +1311,11 @@ export default function PdfCanvas({
           >
             <polyline
               fill="none"
-              stroke={a.color}
-              strokeWidth={Math.max(1.5, a.strokeWidth)}
+              stroke={hex}
+              strokeWidth={Math.max(1.5, sw)}
               strokeLinecap="round"
               strokeLinejoin="round"
-              points={a.points
+              points={ann.points
                 .map((p) => {
                   const s = pdfPointToScreen(p, pageH, zoom)
                   return `${s.x - screen.left},${s.y - screen.top}`
@@ -994,17 +1324,36 @@ export default function PdfCanvas({
             />
           </svg>
         )}
-        {(type === 'note' || type === 'textbox' || type === 'stamp') && (
-          <span className="ann-text">{label}</span>
+        {flag && (
+          <svg className="ann-flag-pin" viewBox="0 0 24 24" width="22" height="22" aria-hidden>
+            <title>Fahne</title>
+            <path d="M7 2.5v19" stroke={hex} strokeWidth="2.2" strokeLinecap="round" />
+            <path d="M7 3.5h11.5L15.2 8.2 18.5 13H7z" fill={hex} />
+          </svg>
         )}
-        {type === 'arrow' && <span className="ann-text">→</span>}
+        {(type === 'note' || type === 'textbox') && (!flag || showCallout) && (
+          <div
+            className={flag ? 'ann-flag-callout' : 'ann-note-body'}
+            onPointerDown={editing ? (ev) => ev.stopPropagation() : undefined}
+          >
+            <AnnInlineText
+              annId={ann.id}
+              text={ann.text}
+              placeholder={annPlaceholder(ann)}
+              editing={editing}
+              onChange={(text) => setAnnText(ann.id, text)}
+              onDone={() => setEditingAnnId((cur) => (cur === ann.id ? null : cur))}
+            />
+          </div>
+        )}
+        {type === 'stamp' && <span className="ann-text">{stampDisplayLabel(ann)}</span>}
         {selected &&
           type !== 'ink' &&
           HANDLES.map((hnd) => (
             <div
               key={hnd}
-              className={`handle ${hnd}`}
-              onPointerDown={(ev) => onPointerDownAnn(ev, a, hnd)}
+              className={`handle ann-handle ${hnd}`}
+              onPointerDown={(ev) => onPointerDownAnn(ev, ann, hnd)}
             />
           ))}
       </div>
@@ -1089,13 +1438,21 @@ export default function PdfCanvas({
                   const screen = pdfRectToScreen(f.rect, size.height, zoom)
                   const selected = selectedIds.includes(f.id)
                   const textStyle = normalizeTextStyle(f)
-                  const screenFontPx = Math.max(6, textStyle.fontSize * zoom)
+                  // 1 PDF pt = 1 CSS px at zoom 1 (same space as the page canvas).
+                  // Cap to the widget height so tall boxes (e.g. Adresse) don't look oversized.
+                  const rawFontPx = Math.max(4, textStyle.fontSize * zoom)
+                  const screenFontPx = Math.min(
+                    rawFontPx,
+                    Math.max(4, screen.height - 2),
+                  )
                   const textCss: CSSProperties = {
-                    fontSize: screenFontPx,
+                    fontSize: `${screenFontPx}px`,
                     fontFamily: cssFontFamily(textStyle.fontFamily),
                     fontWeight: cssFontWeight(textStyle.fontBold),
                     fontStyle: textStyle.fontItalic ? 'italic' : 'normal',
                     textDecoration: textStyle.fontUnderline ? 'underline' : undefined,
+                    color: '#1d1d1f',
+                    lineHeight: 1.15,
                   }
                   const choiceFill =
                     tool === 'fill' &&
@@ -1105,6 +1462,10 @@ export default function PdfCanvas({
                     editingId === f.id ||
                     choiceFill ||
                     (tool === 'fill' && selected && f.type === 'text' && !f.readOnly)
+                  const listboxRows = Math.max(
+                    2,
+                    Math.min(8, Math.floor(Math.max(18, screen.height) / Math.max(14, screenFontPx + 2))),
+                  )
                   return (
                     <div
                       key={f.id}
@@ -1116,6 +1477,11 @@ export default function PdfCanvas({
                         width: screen.width,
                         height: screen.height,
                       }}
+                      title={
+                        tool === 'fill' && f.type === 'button'
+                          ? buttonFillTitle(f.buttonAction)
+                          : undefined
+                      }
                       onPointerDown={(e) => onPointerDownField(e, f)}
                       onContextMenu={(e) => openFieldMenu(e, f)}
                       onDoubleClick={(e) => {
@@ -1176,7 +1542,7 @@ export default function PdfCanvas({
                           <select
                             className="field-input field-choice"
                             style={textCss}
-                            size={Math.min(4, Math.max(2, f.options.length || 2))}
+                            size={Math.min(listboxRows, Math.max(2, f.options.length || 2))}
                             value={f.value}
                             autoFocus={editingId === f.id && tool !== 'fill'}
                             onPointerDown={(e) => {
@@ -1241,16 +1607,34 @@ export default function PdfCanvas({
                             }}
                           />
                         )
+                      ) : f.type === 'checkbox' || f.type === 'radio' ? (
+                        <span
+                          className={`field-toggle${f.type === 'radio' ? ' radio' : ' check'}${
+                            f.checked ? ' on' : ''
+                          }`}
+                          title={f.name}
+                          aria-hidden
+                        >
+                          {f.checked && f.type === 'checkbox' ? (
+                            <svg viewBox="0 0 16 16" className="field-toggle-mark" aria-hidden>
+                              <path
+                                d="M3.5 8.2 6.6 11.2 12.5 4.8"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </svg>
+                          ) : null}
+                          {f.checked && f.type === 'radio' ? (
+                            <span className="field-toggle-dot" />
+                          ) : null}
+                        </span>
                       ) : (
                         (() => {
                           const fillValue =
-                            f.type === 'button'
-                              ? f.buttonLabel || ''
-                              : f.type === 'checkbox' || f.type === 'radio'
-                                ? f.checked
-                                  ? '☑'
-                                  : '☐'
-                                : f.value || ''
+                            f.type === 'button' ? f.buttonLabel || '' : f.value || ''
                           const isEmptyTextish =
                             (f.type === 'text' ||
                               f.type === 'dropdown' ||
@@ -1265,13 +1649,11 @@ export default function PdfCanvas({
                               ? fillValue
                               : f.type === 'button'
                                 ? f.buttonLabel || f.name
-                                : f.type === 'checkbox' || f.type === 'radio'
-                                  ? `${f.checked ? '☑' : '☐'} ${f.name}`
-                                  : f.type === 'signature'
-                                    ? f.value || f.name
-                                    : f.value
-                                      ? `${f.name}: ${f.value}`
-                                      : f.name
+                                : f.type === 'signature'
+                                  ? f.value || f.name
+                                  : f.value
+                                    ? `${f.name}: ${f.value}`
+                                    : f.name
                           return (
                             <span
                               className={`field-label${tool === 'fill' ? ' value-only' : ''}${
@@ -1419,6 +1801,20 @@ export default function PdfCanvas({
         )}
         {ctxMenu.kind === 'ann' && (
           <>
+            {ctxAnn && (ctxAnn.type === 'note' || ctxAnn.type === 'textbox') && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const id = ctxAnn.id
+                  setCtxMenu(null)
+                  onSelectAnnotation(id)
+                  setEditingAnnId(id)
+                }}
+              >
+                Text bearbeiten
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"

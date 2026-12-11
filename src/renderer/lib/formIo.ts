@@ -21,12 +21,19 @@ import {
   createFieldId,
   DEFAULT_FIELD,
   type Annotation,
+  type ButtonAction,
   type CalculateOp,
   type DocumentMeta,
   type FormField,
   type PageSize,
   type TextAlign,
 } from '../../shared/types'
+import {
+  arrowHeadPoints,
+  noteStyleOf,
+  stampDisplayLabel,
+  withAnnotationDefaults,
+} from './annotationUtils'
 import { applyChrome } from './documentOps'
 import { normalizeFieldsForPdf } from './t2Mapping'
 import { normalizeTextStyle, resolveStandardFont } from './textStyle'
@@ -146,6 +153,85 @@ function setCalculateAction(
   fieldDict.set(PDFName.of('AA'), doc.context.obj({ C: jsAction }))
 }
 
+const BUTTON_ACTIONS: ButtonAction[] = ['none', 'print', 'save', 'reset', 'calculate']
+
+function pdfText(obj: unknown): string {
+  if (!obj) return ''
+  const decode = (obj as { decodeText?: () => string }).decodeText
+  if (typeof decode !== 'function') return ''
+  try {
+    return decode.call(obj)
+  } catch {
+    return ''
+  }
+}
+
+function asButtonAction(raw: string): ButtonAction | null {
+  return (BUTTON_ACTIONS as string[]).includes(raw) ? (raw as ButtonAction) : null
+}
+
+/** Acrobat named/JS/reset actions we know how to mirror in fill mode. */
+function parsePdfButtonAction(obj: unknown): ButtonAction | null {
+  if (!(obj instanceof PDFDict)) return null
+  const kind = pdfText(obj.lookup(PDFName.of('S')))
+  if (kind === 'Named') return pdfText(obj.lookup(PDFName.of('N'))) === 'Print' ? 'print' : null
+  if (kind === 'ResetForm') return 'reset'
+  if (kind === 'JavaScript') {
+    const js = pdfText(obj.lookup(PDFName.of('JS'))).toLowerCase()
+    if (js.includes('calculatenow')) return 'calculate'
+    if (js.includes('save')) return 'save'
+    if (js.includes('print')) return 'print'
+    return null
+  }
+  return null
+}
+
+function readButtonAction(fieldDict: PDFDict, widgetDicts: PDFDict[]): ButtonAction {
+  const dicts = [...widgetDicts, fieldDict]
+  for (const dict of dicts) {
+    const tagged = asButtonAction(pdfText(dict.lookup(PDFName.of('AFBtnAct'))))
+    if (tagged) return tagged
+  }
+  for (const dict of dicts) {
+    const parsed = parsePdfButtonAction(dict.lookup(PDFName.of('A')))
+    if (parsed) return parsed
+  }
+  return 'none'
+}
+
+function makeButtonAction(doc: PDFDocument, action: Exclude<ButtonAction, 'none'>) {
+  if (action === 'print') return doc.context.obj({ Type: 'Action', S: 'Named', N: 'Print' })
+  if (action === 'reset') return doc.context.obj({ Type: 'Action', S: 'ResetForm' })
+  if (action === 'calculate') {
+    return doc.context.obj({
+      Type: 'Action',
+      S: 'JavaScript',
+      JS: PDFString.of('this.calculateNow();'),
+    })
+  }
+  // No standard silent-save action. Acrobat usually blocks this outside a privileged context.
+  return doc.context.obj({
+    Type: 'Action',
+    S: 'JavaScript',
+    JS: PDFString.of('try{app.execMenuItem("Save");}catch(e){}'),
+  })
+}
+
+function applyButtonAction(doc: PDFDocument, btn: PDFButton, action: ButtonAction | undefined): void {
+  const act = action && action !== 'none' ? action : 'none'
+  const widgets = btn.acroField.getWidgets().map((w) => w.dict)
+  const actionHosts = widgets.length ? widgets : [btn.acroField.dict]
+  const tagged = new Set<PDFDict>([btn.acroField.dict, ...actionHosts])
+  for (const dict of tagged) {
+    if (act === 'none') dict.delete(PDFName.of('AFBtnAct'))
+    else dict.set(PDFName.of('AFBtnAct'), PDFString.of(act))
+  }
+  for (const dict of actionHosts) {
+    if (act === 'none') dict.delete(PDFName.of('A'))
+    else dict.set(PDFName.of('A'), makeButtonAction(doc, act))
+  }
+}
+
 function baseField(
   partial: Partial<FormField> &
     Pick<FormField, 'id' | 'name' | 'type' | 'pageIndex' | 'rect'>,
@@ -178,14 +264,15 @@ function makeWidgetTransparent(acro: {
   }
 }
 
-/** Parse `/DA` like `/Helv 11 Tf 0 g` into editor font flags. */
+/** Parse `/DA` like `/Helv 11 Tf 0 g` or `0.1 0.1 0.12 rg\n/Helvetica 11 Tf`. */
 function parseDefaultAppearance(da: string): Partial<
   Pick<FormField, 'fontFamily' | 'fontSize' | 'fontBold' | 'fontItalic'>
 > {
-  const m = /\/([A-Za-z]+)(?:[-_]([A-Za-z]+))?\s+([\d.]+)\s+Tf/.exec(da)
-  if (!m) return {}
-  const base = (m[1] || 'Helv').toLowerCase()
-  const suffix = (m[2] || '').toLowerCase()
+  const named = /\/([A-Za-z]+)(?:[-_]([A-Za-z0-9]+))?\s+([\d.]+)\s+Tf/.exec(da)
+  const bare = named ? null : /([\d.]+)\s+Tf/.exec(da)
+  if (!named && !bare) return {}
+  const base = (named?.[1] || 'Helv').toLowerCase()
+  const suffix = (named?.[2] || '').toLowerCase()
   let fontFamily = 'Helvetica'
   if (base.startsWith('ti') || base.includes('times')) fontFamily = 'Times'
   else if (base.startsWith('cour')) fontFamily = 'Courier'
@@ -195,7 +282,8 @@ function parseDefaultAppearance(da: string): Partial<
     suffix.includes('italic') ||
     base.includes('oblique') ||
     base.includes('italic')
-  const fontSize = Number.parseFloat(m[3] || '')
+  const fontSize = Number.parseFloat((named?.[3] || bare?.[1] || '') as string)
+  // PDF “0 Tf” means auto-size — leave unset so caller can derive from widget height.
   return {
     fontFamily,
     fontBold: bold,
@@ -560,6 +648,10 @@ export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
           pageIndex: pageIndexForRef(doc, w.dict),
           rect,
           buttonLabel: name,
+          buttonAction: readButtonAction(
+            field.acroField.dict,
+            widgets.map((widget) => widget.dict),
+          ),
           tabOrder: tab,
         }),
       )
@@ -603,46 +695,155 @@ async function embedFont(
   return doc.embedFont(std)
 }
 
-function drawAnnotation(page: PDFPage, ann: Annotation, font: PDFFont): void {
-  const { r, g, b } = hexToRgb(ann.color || '#ffe066')
-  const { x, y, width, height } = ann.rect
+function drawArrowPdf(
+  page: PDFPage,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  thickness: number,
+  color: ReturnType<typeof rgb>,
+  head: 'triangle' | 'none',
+): void {
+  if (head === 'triangle') {
+    const headLen = Math.max(8, thickness * 4)
+    const { tip, left, right, shaftEnd } = arrowHeadPoints(x1, y1, x2, y2, headLen)
+    page.drawLine({
+      start: { x: x1, y: y1 },
+      end: shaftEnd,
+      thickness,
+      color,
+      lineCap: 0,
+    })
+    try {
+      page.drawSvgPath(
+        `M ${tip.x} ${tip.y} L ${left.x} ${left.y} L ${right.x} ${right.y} Z`,
+        { color, borderWidth: 0 },
+      )
+    } catch {
+      page.drawLine({ start: left, end: tip, thickness, color })
+      page.drawLine({ start: right, end: tip, thickness, color })
+    }
+    return
+  }
+  page.drawLine({
+    start: { x: x1, y: y1 },
+    end: { x: x2, y: y2 },
+    thickness,
+    color,
+    lineCap: 1,
+  })
+}
 
-  if (ann.type === 'highlight') {
+function drawPdfLabel(
+  page: PDFPage,
+  text: string,
+  opts: Parameters<PDFPage['drawText']>[1],
+): void {
+  const raw = text.slice(0, 400)
+  if (!raw.trim()) return
+  try {
+    page.drawText(raw, opts)
+  } catch {
+    const cleaned = raw.replace(/[^\n\r\t\u0020-\u00FF]/g, '?')
+    if (!cleaned.trim()) return
+    try {
+      page.drawText(cleaned, opts)
+    } catch {
+      /* skip glyphs the standard font cannot encode */
+    }
+  }
+}
+
+/** Pin at the top-left of the note rect plus a cream callout with the comment. */
+function drawFlagNote(page: PDFPage, ann: Annotation, font: PDFFont): void {
+  const { r, g, b } = hexToRgb(ann.color || '#f76707')
+  const color = rgb(r, g, b)
+  const { x, y, width, height } = ann.rect
+  const top = y + height
+  const poleH = Math.min(18, Math.max(12, height))
+  page.drawRectangle({
+    x: x + 0.4,
+    y: top - poleH,
+    width: 2,
+    height: poleH,
+    color,
+  })
+  page.drawRectangle({
+    x: x + 2.4,
+    y: top - Math.min(11, poleH - 1),
+    width: 10,
+    height: 7,
+    color,
+  })
+
+  const boxX = x + 16
+  const boxW = Math.max(28, width - 16)
+  const boxH = Math.max(28, height)
+  const boxY = top - boxH
+  page.drawRectangle({
+    x: boxX,
+    y: boxY,
+    width: boxW,
+    height: boxH,
+    color: rgb(1, 0.98, 0.86),
+    borderColor: color,
+    borderWidth: 1,
+  })
+  drawPdfLabel(page, ann.text, {
+    x: boxX + 4,
+    y: boxY + boxH - 12,
+    size: 9,
+    font,
+    color: rgb(0.15, 0.12, 0.05),
+    maxWidth: Math.max(12, boxW - 8),
+    lineHeight: 11,
+  })
+}
+
+function drawAnnotation(page: PDFPage, ann: Annotation, font: PDFFont): void {
+  const a = withAnnotationDefaults(ann)
+  const { r, g, b } = hexToRgb(a.color || '#ffe066')
+  const stroke = Math.max(1, a.strokeWidth || 1.5)
+  const fillOp = Math.max(0, Math.min(1, a.fillOpacity))
+  const { x, y, width, height } = a.rect
+
+  if (a.type === 'highlight') {
     page.drawRectangle({
       x,
       y,
       width,
       height,
       color: rgb(r, g, b),
-      opacity: 0.38,
+      opacity: fillOp > 0 ? fillOp : 0.38,
       borderWidth: 0,
     })
-  } else if (ann.type === 'underline') {
+  } else if (a.type === 'underline') {
     page.drawLine({
       start: { x, y: y + 2 },
       end: { x: x + width, y: y + 2 },
-      thickness: Math.max(1, ann.strokeWidth || 1.5),
+      thickness: stroke,
       color: rgb(r, g, b),
     })
-  } else if (ann.type === 'strike') {
+  } else if (a.type === 'strike') {
     page.drawLine({
       start: { x, y: y + height / 2 },
       end: { x: x + width, y: y + height / 2 },
-      thickness: Math.max(1, ann.strokeWidth || 1.5),
+      thickness: stroke,
       color: rgb(r, g, b),
     })
-  } else if (ann.type === 'rect' || ann.type === 'redact') {
+  } else if (a.type === 'rect' || a.type === 'redact') {
     page.drawRectangle({
       x,
       y,
       width,
       height,
-      color: ann.type === 'redact' ? rgb(0, 0, 0) : undefined,
+      color: a.type === 'redact' ? rgb(0, 0, 0) : fillOp > 0 ? rgb(r, g, b) : undefined,
       borderColor: rgb(r, g, b),
-      borderWidth: ann.type === 'redact' ? 0 : Math.max(1, ann.strokeWidth || 1.5),
-      opacity: ann.type === 'redact' ? 1 : 0.15,
+      borderWidth: a.type === 'redact' ? 0 : stroke,
+      opacity: a.type === 'redact' ? 1 : fillOp > 0 ? fillOp : 1,
     })
-    if (ann.type === 'redact') {
+    if (a.type === 'redact') {
       page.drawRectangle({
         x,
         y,
@@ -651,71 +852,64 @@ function drawAnnotation(page: PDFPage, ann: Annotation, font: PDFFont): void {
         color: rgb(0, 0, 0),
       })
     }
-  } else if (ann.type === 'ellipse') {
+  } else if (a.type === 'ellipse') {
     page.drawEllipse({
       x: x + width / 2,
       y: y + height / 2,
       xScale: width / 2,
       yScale: height / 2,
+      color: fillOp > 0 ? rgb(r, g, b) : undefined,
       borderColor: rgb(r, g, b),
-      borderWidth: Math.max(1, ann.strokeWidth || 1.5),
-      opacity: 0.9,
+      borderWidth: stroke,
+      opacity: fillOp > 0 ? fillOp : 1,
     })
-  } else if (ann.type === 'arrow') {
-    page.drawLine({
-      start: { x, y },
-      end: { x: x + width, y: y + height },
-      thickness: Math.max(1.5, ann.strokeWidth || 2),
-      color: rgb(r, g, b),
-    })
-    page.drawCircle({
-      x: x + width,
-      y: y + height,
-      size: 3,
-      color: rgb(r, g, b),
-    })
-  } else if (ann.type === 'ink' && ann.points.length > 1) {
+  } else if (a.type === 'arrow') {
+    drawArrowPdf(
+      page,
+      x,
+      y,
+      x + width,
+      y + height,
+      Math.max(1.5, stroke),
+      rgb(r, g, b),
+      a.arrowHead,
+    )
+  } else if (a.type === 'ink' && a.points.length > 1) {
     for (let i = 1; i < ann.points.length; i++) {
       page.drawLine({
         start: ann.points[i - 1],
         end: ann.points[i],
-        thickness: Math.max(1, ann.strokeWidth || 2),
+        thickness: Math.max(1, a.strokeWidth || 2),
         color: rgb(r, g, b),
         lineCap: 1,
       })
     }
-  } else if (ann.type === 'note' || ann.type === 'textbox' || ann.type === 'stamp') {
-    const label =
-      ann.type === 'stamp'
-        ? ann.stampKind === 'approved'
-          ? 'GENEHMIGT'
-          : ann.stampKind === 'draft'
-            ? 'ENTWURF'
-            : ann.stampKind === 'confidential'
-              ? 'VERTRAULICH'
-              : ann.stampKind === 'sign'
-                ? 'UNTERSCHRIFT'
-                : ann.text || 'STEMPEL'
-        : ann.text || (ann.type === 'note' ? 'Notiz' : '')
+  } else if (a.type === 'note' && noteStyleOf(a) === 'flag') {
+    drawFlagNote(page, a, font)
+  } else if (a.type === 'note' || a.type === 'textbox' || a.type === 'stamp') {
+    const label = a.type === 'stamp' ? stampDisplayLabel(a) : a.text
+    const boxH = Math.max(height, a.type === 'stamp' ? 28 : 22)
+    const boxW = Math.max(width, a.type === 'stamp' ? 80 : 24)
+    const fillBg = a.type === 'stamp' ? rgb(1, 1, 1) : rgb(1, 0.98, 0.82)
     page.drawRectangle({
       x,
       y,
-      width: Math.max(width, 80),
-      height: Math.max(height, 28),
-      color: rgb(1, 0.98, 0.82),
+      width: boxW,
+      height: boxH,
+      color: fillBg,
       borderColor: rgb(r, g, b),
-      borderWidth: 1,
-      opacity: 0.95,
+      borderWidth: Math.max(1, stroke),
+      opacity: a.type === 'stamp' && fillOp > 0 ? 0.92 : 0.95,
     })
-    if (label) {
-      page.drawText(label.slice(0, 240), {
+    if (label.trim()) {
+      drawPdfLabel(page, label, {
         x: x + 4,
-        y: y + Math.max(height, 28) - 14,
-        size: ann.type === 'stamp' ? 12 : 9,
+        y: y + boxH - (a.type === 'stamp' ? 18 : 12),
+        size: a.type === 'stamp' ? 12 : 9,
         font,
-        color: rgb(0.2, 0.2, 0.2),
-        maxWidth: Math.max(width, 80) - 8,
-        lineHeight: 11,
+        color: a.type === 'stamp' ? rgb(r, g, b) : rgb(0.2, 0.2, 0.2),
+        maxWidth: Math.max(12, boxW - 8),
+        lineHeight: a.type === 'stamp' ? 14 : 11,
       })
     }
   }
@@ -928,6 +1122,7 @@ export async function writeDocument(
         borderWidth: 1,
         font,
       })
+      applyButtonAction(doc, btn, f.buttonAction)
     } else if (f.type === 'signature') {
       const context = doc.context
       const dict = context.obj({
@@ -1033,4 +1228,16 @@ export function evaluateCalculations(fields: FormField[]): FormField[] {
     }
     return { ...f, value: String(Math.round(result * 1000) / 1000) }
   })
+}
+
+/** Clear fill-in values for a button Reset, then recompute calculated fields.
+ *  Buttons and read-only fields stay. Acrobat's ResetForm instead restores /DV.
+ */
+export function resetFormValues(fields: FormField[]): FormField[] {
+  const cleared = fields.map((f) => {
+    if (f.type === 'button' || f.readOnly) return f
+    if (f.type === 'checkbox' || f.type === 'radio') return { ...f, checked: false }
+    return { ...f, value: '', richValue: '' }
+  })
+  return evaluateCalculations(cleared)
 }

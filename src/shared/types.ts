@@ -10,6 +10,8 @@ export type FieldType =
 export type TextAlign = 'left' | 'center' | 'right'
 export type CalculateOp = 'SUM' | 'AVG' | 'PRD' | 'MIN' | 'MAX' | 'SUB'
 export type FieldFormat = 'none' | 'number' | 'date' | 'percent'
+/** In-app push-button action. Print/reset/calculate are also written as PDF actions. */
+export type ButtonAction = 'none' | 'print' | 'save' | 'reset' | 'calculate'
 
 export type AnnotationType =
   | 'highlight'
@@ -65,6 +67,8 @@ export interface FormField {
   format: FieldFormat
   tabOrder: number
   buttonLabel: string
+  /** Honored in fill mode. `save` stays in-app; the others are also stored as PDF actions. */
+  buttonAction: ButtonAction
   calculateFrom: string[]
   calculateOp: CalculateOp | null
   calculateScript: string | null
@@ -83,6 +87,14 @@ export interface Annotation {
   points: PdfPoint[]
   strokeWidth: number
   stampKind: 'approved' | 'draft' | 'confidential' | 'sign' | 'custom'
+  /** 0–1 fill alpha (rect, ellipse, highlight). */
+  fillOpacity: number
+  arrowHead: 'triangle' | 'none'
+  /**
+   * Notes only. `box` is a text area; `flag` is a pin at the click point
+   * with a comment callout. Omitted on older notes — treat as `box`.
+   */
+  noteStyle?: 'box' | 'flag'
 }
 
 export interface FavoriteField {
@@ -126,7 +138,11 @@ export interface AppSettings {
   t2MetaSuffix: string
   /** Show empty field names as light fill-in hints (editor only, not printed). */
   showFieldHints: boolean
+  /** Recently opened PDF paths (newest first). */
+  recentPdfPaths: string[]
 }
+
+export type UnsavedDialogChoice = 'save' | 'discard' | 'cancel'
 
 export type FitMode = 'custom' | 'width' | 'page'
 
@@ -141,6 +157,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fitMode: 'custom',
   t2MetaSuffix: '_meta.json',
   showFieldHints: true,
+  recentPdfPaths: [],
 }
 
 export const DEFAULT_FIELD: Omit<FormField, 'id' | 'name' | 'pageIndex' | 'rect'> = {
@@ -165,6 +182,7 @@ export const DEFAULT_FIELD: Omit<FormField, 'id' | 'name' | 'pageIndex' | 'rect'
   format: 'none',
   tabOrder: 0,
   buttonLabel: 'OK',
+  buttonAction: 'none',
   calculateFrom: [],
   calculateOp: null,
   calculateScript: null,
@@ -189,6 +207,7 @@ export type ToolMode =
   | 'button'
   | 'highlight'
   | 'note'
+  | 'flag'
   | 'underline'
   | 'strike'
   | 'ink'

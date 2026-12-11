@@ -43,7 +43,23 @@ export function loadSettings(): AppSettings {
   if (typeof settings.showFieldHints !== 'boolean') {
     settings.showFieldHints = DEFAULT_SETTINGS.showFieldHints
   }
+  if (!Array.isArray(settings.recentPdfPaths)) {
+    settings.recentPdfPaths = []
+  }
   return settings
+}
+
+const MAX_RECENT_PDFS = 12
+
+export function recordRecentPdfPaths(paths: string[]): AppSettings {
+  const settings = loadSettings()
+  let recent = settings.recentPdfPaths
+  for (const p of paths) {
+    if (!p || !p.toLowerCase().endsWith('.pdf')) continue
+    recent = [p, ...recent.filter((x) => x !== p)]
+  }
+  settings.recentPdfPaths = recent.slice(0, MAX_RECENT_PDFS)
+  return saveSettings(settings)
 }
 
 export function saveSettings(settings: AppSettings): AppSettings {

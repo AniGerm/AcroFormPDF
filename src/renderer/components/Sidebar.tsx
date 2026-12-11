@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import type {
   Annotation,
+  ButtonAction,
   CalculateOp,
   DocumentMeta,
   FavoriteField,
@@ -8,6 +9,7 @@ import type {
   FormField,
 } from '../../shared/types'
 import { createFieldId } from '../../shared/types'
+import CollapsibleSection from './CollapsibleSection'
 import FieldHelpLabel from './FieldHelpLabel'
 import PlaceholderSuggestInput from './PlaceholderSuggestInput'
 import RichValueEditor from './RichValueEditor'
@@ -19,6 +21,16 @@ import {
   groupCatalog,
   uniqueFieldName,
 } from '../lib/t2Catalog'
+import {
+  NOTE_BOX_COLOR,
+  NOTE_FLAG_COLOR,
+  STAMP_KIND_OPTIONS,
+  annotationKindLabel,
+  annotationListTitle,
+  noteStyleOf,
+  stampDisplayLabel,
+  withAnnotationDefaults,
+} from '../lib/annotationUtils'
 import { cssFontFamily, normalizeTextStyle } from '../lib/textStyle'
 
 type Tab = 'fields' | 'marks' | 'favorites' | 'doc'
@@ -47,6 +59,17 @@ interface Props {
 
 const FONTS = ['Helvetica', 'Times', 'Courier']
 const OPS: CalculateOp[] = ['SUM', 'AVG', 'PRD', 'MIN', 'MAX', 'SUB']
+const BUTTON_ACTIONS: { value: ButtonAction; label: string }[] = [
+  { value: 'none', label: 'Keine' },
+  { value: 'print', label: 'Drucken' },
+  { value: 'save', label: 'Speichern' },
+  { value: 'reset', label: 'Felder zurücksetzen' },
+  { value: 'calculate', label: 'Berechnung ausführen' },
+]
+
+const BUTTON_ACTION_HELP =
+  'Pushbutton im AcroForm: die Schaltfläche speichert keinen Wert, sie löst eine Aktion aus. Acrobat kennt unter anderem Drucken (Named Action Print), Formular zurücksetzen (ResetForm), JavaScript (z. B. this.calculateNow()) und Senden. Ein stilles Speichern gibt es im PDF-Standard nicht.\n\nIn dieser App gilt die Aktion im Modus Ausfüllen. Drucken, Zurücksetzen und Berechnung werden in die PDF-Datei geschrieben. Speichern führt nur diese App aus — andere Reader blockieren es meist. Zurücksetzen leert hier Text, Auswahl und Häkchen (schreibgeschützte Felder und Buttons bleiben) und rechnet danach neu. Acrobat setzt mit ResetForm auf den Standardwert der Datei zurück.'
+
 const TYPE_LABEL: Record<string, string> = {
   text: 'Textfeld',
   dropdown: 'Dropdown',
@@ -84,7 +107,11 @@ export default function Sidebar(props: Props) {
   const [formListOpen, setFormListOpen] = useState(false)
   const [fieldListQuery, setFieldListQuery] = useState('')
   const selected = fields.find((f) => f.id === selectedIds[0]) ?? null
-  const selectedAnn = annotations.find((a) => a.id === selectedAnnotationId) ?? null
+  const selectedAnnRaw = annotations.find((a) => a.id === selectedAnnotationId) ?? null
+  const selectedAnn = useMemo(
+    () => (selectedAnnRaw ? withAnnotationDefaults(selectedAnnRaw) : null),
+    [selectedAnnRaw],
+  )
   const textFields = fields.filter((f) => f.type === 'text')
   const catalogGroups = useMemo(
     () => groupCatalog(filterCatalog(catalogQuery)),
@@ -144,7 +171,7 @@ export default function Sidebar(props: Props) {
         {(
           [
             ['fields', 'Felder'],
-            ['marks', 'Marken'],
+            ['marks', 'Markierungen'],
             ['doc', 'Dokument'],
             ['favorites', 'Favoriten'],
           ] as const
@@ -177,111 +204,11 @@ export default function Sidebar(props: Props) {
                   help="Technische und sichtbare Eigenschaften des markierten Feldes."
                 />
                 <div className="form-grid">
-                  <div className="form-row">
-                    <FieldHelpLabel
-                      label="Feldname"
-                      help="Name im PDF, den T2med in der Feldliste anzeigt. Keinen Punkt verwenden: ein Punkt zerlegt das Feld, und Auswahlfelder verschwinden dann. Bekannte Platzhalter setzen den Namen automatisch (z. B. Nachname Patient)."
-                    />
-                    <input
-                      value={selected.name}
-                      onChange={(e) => onUpdateField(selected.id, { name: e.target.value })}
-                    />
-                  </div>
-                  <div className="form-row">
-                    <FieldHelpLabel
-                      label="Platzhalter"
-                      help="T2med-Platzhalter für Formular_meta.json neben dem PDF, z. B. ${Patient.nachname}. Beim Tippen erscheinen Favoriten und Katalogtreffer; bekannte Tags setzen den Feldnamen."
-                    />
-                    <PlaceholderSuggestInput
-                      value={selected.placeholder ?? ''}
-                      favorites={favorites}
-                      onChange={(placeholder, meta) => {
-                        const patch: Partial<FormField> = { placeholder }
-                        if (meta?.fieldName) {
-                          const used = fields
-                            .filter((f) => f.id !== selected.id)
-                            .map((f) => f.name)
-                          patch.name = uniqueFieldName(meta.fieldName, used)
-                        }
-                        onUpdateField(selected.id, patch)
-                      }}
-                    />
-                  </div>
-                  <div className="form-row inline">
-                    <div>
-                      <FieldHelpLabel
-                        label="Typ"
-                        help="Feldart: Text, Liste, Checkbox, Radio, Signatur usw."
-                      />
-                      <select
-                        value={selected.type}
-                        onChange={(e) =>
-                          onUpdateField(selected.id, {
-                            type: e.target.value as FormField['type'],
-                          })
-                        }
-                      >
-                        {Object.entries(TYPE_LABEL).map(([k, v]) => (
-                          <option key={k} value={k}>
-                            {v}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <FieldHelpLabel
-                        label="Tab-Reihenfolge"
-                        help="Reihenfolge, in der die Tab-Taste zwischen den Feldern springt (kleinere Zahl zuerst)."
-                      />
-                      <input
-                        type="number"
-                        value={selected.tabOrder}
-                        onChange={(e) =>
-                          onUpdateField(selected.id, {
-                            tabOrder: Number(e.target.value) || 0,
-                          })
-                        }
-                      />
-                    </div>
-                  </div>
-                  <div className="form-row">
-                    <FieldHelpLabel
-                      label="Tooltip"
-                      help="Hilfetext, den der PDF-Reader anzeigt, wenn man mit der Maus über das Feld fährt."
-                    />
-                    <input
-                      value={selected.tooltip}
-                      onChange={(e) => onUpdateField(selected.id, { tooltip: e.target.value })}
-                    />
-                  </div>
-                  <label className="check-row">
-                    <input
-                      type="checkbox"
-                      checked={selected.required}
-                      onChange={(e) =>
-                        onUpdateField(selected.id, { required: e.target.checked })
-                      }
-                    />
-                    <FieldHelpLabel
-                      as="span"
-                      label="Pflichtfeld"
-                      help="Feld muss ausgefüllt sein, bevor das Formular als vollständig gilt."
-                    />
-                  </label>
-                  <label className="check-row">
-                    <input
-                      type="checkbox"
-                      checked={selected.readOnly}
-                      onChange={(e) =>
-                        onUpdateField(selected.id, { readOnly: e.target.checked })
-                      }
-                    />
-                    <FieldHelpLabel
-                      as="span"
-                      label="Schreibgeschützt"
-                      help="Wert ist sichtbar, aber im Reader nicht editierbar."
-                    />
-                  </label>
+                  <FieldHelpLabel
+                    as="h3"
+                    label="Inhalt"
+                    help="Sichtbarer Wert und Darstellung des Feldes zum Testen und Bearbeiten."
+                  />
 
                   {(selected.type === 'text' ||
                     selected.type === 'dropdown' ||
@@ -371,43 +298,6 @@ export default function Sidebar(props: Props) {
                           </div>
                         )}
                       </div>
-                      {selected.type === 'text' && (
-                        <>
-                          <div className="form-row">
-                            <FieldHelpLabel
-                              label="Format"
-                              help="Hinweisformat für den Inhalt (Zahl, Datum, Prozent). Beeinflusst vor allem die Darstellung/Erwartung."
-                            />
-                            <select
-                              value={selected.format}
-                              onChange={(e) =>
-                                onUpdateField(selected.id, {
-                                  format: e.target.value as FieldFormat,
-                                })
-                              }
-                            >
-                              <option value="none">Kein</option>
-                              <option value="number">Zahl</option>
-                              <option value="date">Datum</option>
-                              <option value="percent">Prozent</option>
-                            </select>
-                          </div>
-                          <label className="check-row">
-                            <input
-                              type="checkbox"
-                              checked={selected.multiline}
-                              onChange={(e) =>
-                                onUpdateField(selected.id, { multiline: e.target.checked })
-                              }
-                            />
-                            <FieldHelpLabel
-                              as="span"
-                              label="Mehrzeilig"
-                              help="Erlaubt Zeilenumbrüche im Textfeld."
-                            />
-                          </label>
-                        </>
-                      )}
                     </>
                   )}
 
@@ -498,7 +388,7 @@ export default function Sidebar(props: Props) {
                       <FieldHelpLabel
                         as="span"
                         label="Aktiviert"
-                        help="Ob die Checkbox aktuell gesetzt ist (Testwert)."
+                        help="Testwert der Checkbox. Jede Checkbox ist unabhängig — mehrere können gleichzeitig an sein (anders als Radio)."
                       />
                     </label>
                   )}
@@ -508,7 +398,7 @@ export default function Sidebar(props: Props) {
                       <div className="form-row">
                         <FieldHelpLabel
                           label="Gruppe"
-                          help="Radios mit gleichem Gruppennamen gehören zusammen — nur eine Option ist wählbar."
+                          help="Radios mit gleichem Gruppennamen gehören zusammen: nur eine Option ist wählbar (XOR). Unterschiedliche Gruppen sind unabhängig."
                         />
                         <input
                           value={selected.radioGroup}
@@ -520,7 +410,7 @@ export default function Sidebar(props: Props) {
                       <div className="form-row">
                         <FieldHelpLabel
                           label="Exportwert"
-                          help="Wert, den Checkbox/Radio liefert, wenn die Option gewählt ist (z. B. Yes oder m)."
+                          help="Wert, den diese Radio-Option liefert, wenn sie gewählt ist (z. B. ja, m, 1)."
                         />
                         <input
                           value={selected.exportValue}
@@ -533,18 +423,43 @@ export default function Sidebar(props: Props) {
                   )}
 
                   {selected.type === 'button' && (
-                    <div className="form-row">
-                      <FieldHelpLabel
-                        label="Beschriftung"
-                        help="Sichtbarer Text auf der Schaltfläche."
-                      />
-                      <input
-                        value={selected.buttonLabel}
-                        onChange={(e) =>
-                          onUpdateField(selected.id, { buttonLabel: e.target.value })
-                        }
-                      />
-                    </div>
+                    <>
+                      <div className="form-row">
+                        <FieldHelpLabel
+                          label="Beschriftung"
+                          help="Sichtbarer Text auf der Schaltfläche. Ein Button ist kein T2-Datenfeld — er speichert keinen Wert, sondern löst eine Aktion aus."
+                        />
+                        <input
+                          value={selected.buttonLabel}
+                          onChange={(e) =>
+                            onUpdateField(selected.id, { buttonLabel: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="form-row">
+                        <FieldHelpLabel
+                          htmlFor={`btn-action-${selected.id}`}
+                          label="Aktion"
+                          help={BUTTON_ACTION_HELP}
+                        />
+                        <select
+                          id={`btn-action-${selected.id}`}
+                          value={selected.buttonAction ?? 'none'}
+                          onChange={(e) =>
+                            onUpdateField(selected.id, {
+                              buttonAction: e.target.value as ButtonAction,
+                            })
+                          }
+                        >
+                          {BUTTON_ACTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="muted">Wirkt im Modus Ausfüllen. Speichern nur in dieser App.</p>
+                      </div>
+                    </>
                   )}
 
                   {selected.type === 'signature' && (
@@ -558,6 +473,152 @@ export default function Sidebar(props: Props) {
                         onChange={(e) => onUpdateField(selected.id, { value: e.target.value })}
                         placeholder="Name / Zeichen"
                       />
+                    </div>
+                  )}
+
+                  <FieldHelpLabel
+                    as="h3"
+                    label="Identität"
+                    help="Name und T2med-Platzhalter für den Export."
+                  />
+                  <div className="form-row">
+                    <FieldHelpLabel
+                      label="Feldname"
+                      help="Name im PDF, den T2med in der Feldliste anzeigt. Keinen Punkt verwenden: ein Punkt zerlegt das Feld, und Auswahlfelder verschwinden dann. Bekannte Platzhalter setzen den Namen automatisch (z. B. Nachname Patient)."
+                    />
+                    <input
+                      value={selected.name}
+                      onChange={(e) => onUpdateField(selected.id, { name: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-row">
+                    <FieldHelpLabel
+                      label="Platzhalter"
+                      help="T2med-Platzhalter für Formular_meta.json neben dem PDF, z. B. ${Patient.nachname}. Beim Tippen erscheinen Favoriten und Katalogtreffer; bekannte Tags setzen den Feldnamen."
+                    />
+                    <PlaceholderSuggestInput
+                      value={selected.placeholder ?? ''}
+                      favorites={favorites}
+                      onChange={(placeholder, meta) => {
+                        const patch: Partial<FormField> = { placeholder }
+                        if (meta?.fieldName) {
+                          const used = fields
+                            .filter((f) => f.id !== selected.id)
+                            .map((f) => f.name)
+                          patch.name = uniqueFieldName(meta.fieldName, used)
+                        }
+                        onUpdateField(selected.id, patch)
+                      }}
+                    />
+                  </div>
+
+                  <div className="form-row inline">
+                    <div>
+                      <FieldHelpLabel
+                        label="Typ"
+                        help="Feldart: Text, Liste, Checkbox, Radio, Signatur usw."
+                      />
+                      <select
+                        value={selected.type}
+                        onChange={(e) =>
+                          onUpdateField(selected.id, {
+                            type: e.target.value as FormField['type'],
+                          })
+                        }
+                      >
+                        {Object.entries(TYPE_LABEL).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <FieldHelpLabel
+                        label="Tab-Reihenfolge"
+                        help="Reihenfolge, in der die Tab-Taste zwischen den Feldern springt (kleinere Zahl zuerst)."
+                      />
+                      <input
+                        type="number"
+                        value={selected.tabOrder}
+                        onChange={(e) =>
+                          onUpdateField(selected.id, {
+                            tabOrder: Number(e.target.value) || 0,
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <FieldHelpLabel
+                    as="h3"
+                    label="Verhalten"
+                    help="Einschränkungen und Darstellungshinweise für den Reader."
+                  />
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={selected.required}
+                      onChange={(e) =>
+                        onUpdateField(selected.id, { required: e.target.checked })
+                      }
+                    />
+                    <FieldHelpLabel
+                      as="span"
+                      label="Pflichtfeld"
+                      help="Feld muss ausgefüllt sein, bevor das Formular als vollständig gilt."
+                    />
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={selected.readOnly}
+                      onChange={(e) =>
+                        onUpdateField(selected.id, { readOnly: e.target.checked })
+                      }
+                    />
+                    <FieldHelpLabel
+                      as="span"
+                      label="Schreibgeschützt"
+                      help="Wert ist sichtbar, aber im Reader nicht editierbar."
+                    />
+                  </label>
+                  {selected.type === 'text' && (
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={selected.multiline}
+                        onChange={(e) =>
+                          onUpdateField(selected.id, { multiline: e.target.checked })
+                        }
+                      />
+                      <FieldHelpLabel
+                        as="span"
+                        label="Mehrzeilig"
+                        help="Erlaubt Zeilenumbrüche im Textfeld."
+                      />
+                    </label>
+                  )}
+
+                  {selected.type === 'text' && (
+                    <div className="form-row">
+                      <FieldHelpLabel
+                        label="Format"
+                        help="Hinweisformat für den Inhalt (Zahl, Datum, Prozent). Beeinflusst vor allem die Darstellung/Erwartung."
+                      />
+                      <select
+                        value={selected.format}
+                        onChange={(e) =>
+                          onUpdateField(selected.id, {
+                            format: e.target.value as FieldFormat,
+                          })
+                        }
+                      >
+                        <option value="none">Kein</option>
+                        <option value="number">Zahl</option>
+                        <option value="date">Datum</option>
+                        <option value="percent">Prozent</option>
+                      </select>
                     </div>
                   )}
 
@@ -617,6 +678,17 @@ export default function Sidebar(props: Props) {
                     </>
                   )}
 
+                  <div className="form-row">
+                    <FieldHelpLabel
+                      label="Tooltip"
+                      help="Hilfetext, den der PDF-Reader anzeigt, wenn man mit der Maus über das Feld fährt."
+                    />
+                    <input
+                      value={selected.tooltip}
+                      onChange={(e) => onUpdateField(selected.id, { tooltip: e.target.value })}
+                    />
+                  </div>
+
                   <div className="btn-row">
                     <button type="button" className="btn primary" onClick={addFavorite}>
                       Als Favorit
@@ -631,70 +703,50 @@ export default function Sidebar(props: Props) {
               <p className="muted-hint">Feld auf dem PDF markieren, um Eigenschaften zu bearbeiten.</p>
             )}
 
-            <div className="form-list-panel">
-              <button
-                type="button"
-                className={`form-list-toggle${formListOpen ? ' open' : ''}`}
-                aria-expanded={formListOpen}
-                onClick={() => setFormListOpen((v) => !v)}
-                title="Liste aller Felder auf dem PDF ein- oder ausklappen"
-              >
-                <span className="form-list-chevron" aria-hidden>
-                  {formListOpen ? '▾' : '▸'}
-                </span>
-                <span className="form-list-title">Auf dem Formular</span>
-                <span className="form-list-count">{fields.length}</span>
-              </button>
-              {formListOpen && (
-                <div className="form-list-body">
-                  {fields.length === 0 ? (
-                    <p className="muted">Noch keine Felder.</p>
-                  ) : (
-                    <>
-                      <input
-                        className="form-list-search"
-                        value={fieldListQuery}
-                        onChange={(e) => setFieldListQuery(e.target.value)}
-                        placeholder="Felder suchen…"
-                        aria-label="Felder suchen"
-                      />
-                      <div className="field-list">
-                        {filteredFormFields.map((f) => (
-                          <button
-                            key={f.id}
-                            type="button"
-                            className={`field-list-item${selectedIds.includes(f.id) ? ' selected' : ''}`}
-                            data-type={f.type}
-                            onClick={() => onSelect([f.id])}
-                            onContextMenu={(e) => {
-                              e.preventDefault()
-                              onSelect([f.id])
-                              if (window.confirm(`Feld „${f.name}“ löschen?`)) onDeleteSelected()
-                            }}
-                          >
-                            <span className="dot" />
-                            <span className="meta">
-                              <div className="name">
-                                {f.tabOrder}. {f.name}
-                                {f.required ? ' *' : ''}
-                              </div>
-                              <div className="sub">
-                                {TYPE_LABEL[f.type] || f.type} · S{f.pageIndex + 1}
-                                {f.placeholder ? ` · ${f.placeholder}` : ''}
-                                {f.value ? ` · ${f.value}` : ''}
-                              </div>
-                            </span>
-                          </button>
-                        ))}
-                        {filteredFormFields.length === 0 && (
-                          <p className="muted">Keine Treffer für „{fieldListQuery.trim()}“.</p>
-                        )}
+            <CollapsibleSection
+              title="Auf dem Formular"
+              count={fields.length}
+              open={formListOpen}
+              onOpenChange={setFormListOpen}
+              searchValue={fieldListQuery}
+              onSearchChange={fields.length > 0 ? setFieldListQuery : undefined}
+              searchPlaceholder="Felder suchen…"
+              titleHelp="Liste aller Felder auf dem PDF ein- oder ausklappen"
+              empty={fields.length === 0 ? <p className="muted">Noch keine Felder.</p> : undefined}
+            >
+              <div className="field-list">
+                {filteredFormFields.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    className={`field-list-item${selectedIds.includes(f.id) ? ' selected' : ''}`}
+                    data-type={f.type}
+                    onClick={() => onSelect([f.id])}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      onSelect([f.id])
+                      if (window.confirm(`Feld „${f.name}“ löschen?`)) onDeleteSelected()
+                    }}
+                  >
+                    <span className="dot" />
+                    <span className="meta">
+                      <div className="name">
+                        {f.tabOrder}. {f.name}
+                        {f.required ? ' *' : ''}
                       </div>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
+                      <div className="sub">
+                        {TYPE_LABEL[f.type] || f.type} · S{f.pageIndex + 1}
+                        {f.placeholder ? ` · ${f.placeholder}` : ''}
+                        {f.value ? ` · ${f.value}` : ''}
+                      </div>
+                    </span>
+                  </button>
+                ))}
+                {filteredFormFields.length === 0 && fieldListQuery.trim() && (
+                  <p className="muted">Keine Treffer für „{fieldListQuery.trim()}“.</p>
+                )}
+              </div>
+            </CollapsibleSection>
           </>
         )}
 
@@ -702,8 +754,8 @@ export default function Sidebar(props: Props) {
           <>
             <FieldHelpLabel
               as="h3"
-              label="Annotationen"
-              help="Markierungen und Kommentare auf dem PDF (Highlighter, Notizen, Stempel …)."
+              label="Markierungen"
+              help="Zeichnungen und Kommentare auf dem PDF (Highlighter, Notizen, Stempel, Pfeile …)."
             />
             {annotations.length === 0 ? (
               <p className="muted">Noch keine Markierungen.</p>
@@ -721,9 +773,9 @@ export default function Sidebar(props: Props) {
                   >
                     <span className="dot" style={{ background: a.color }} />
                     <span className="meta">
-                      <div className="name">{a.text || a.type}</div>
+                      <div className="name">{annotationListTitle(a)}</div>
                       <div className="sub">
-                        {a.type} · S{a.pageIndex + 1}
+                        {annotationKindLabel(a)} · S{a.pageIndex + 1}
                         {a.author ? ` · ${a.author}` : ''}
                       </div>
                     </span>
@@ -733,10 +785,15 @@ export default function Sidebar(props: Props) {
             )}
             {selectedAnn && (
               <div className="form-grid">
+                <p className="muted-hint" style={{ margin: '0 0 4px' }}>
+                  Typ: <strong>{annotationKindLabel(selectedAnn)}</strong> · Seite{' '}
+                  {selectedAnn.pageIndex + 1}. Ziehen verschiebt, Ecken vergrößern. Notiz und
+                  Textbox: klicken und tippen.
+                </p>
                 <div className="form-row">
                   <FieldHelpLabel
                     label="Farbe"
-                    help="Farbe der Markierung oder des Stempels."
+                    help="Linien- bzw. Rahmenfarbe (Füllung nutzt dieselbe Farbe mit Transparenz)."
                   />
                   <input
                     type="color"
@@ -746,18 +803,168 @@ export default function Sidebar(props: Props) {
                     }
                   />
                 </div>
-                <div className="form-row">
-                  <FieldHelpLabel
-                    label="Text"
-                    help="Notiz- oder Stempeltext, der auf der Seite erscheint."
-                  />
-                  <textarea
-                    value={selectedAnn.text}
-                    onChange={(e) =>
-                      onUpdateAnnotation(selectedAnn.id, { text: e.target.value })
-                    }
-                  />
-                </div>
+
+                {(selectedAnn.type === 'rect' ||
+                  selectedAnn.type === 'ellipse' ||
+                  selectedAnn.type === 'arrow' ||
+                  selectedAnn.type === 'underline' ||
+                  selectedAnn.type === 'strike' ||
+                  selectedAnn.type === 'ink' ||
+                  selectedAnn.type === 'stamp' ||
+                  selectedAnn.type === 'highlight') && (
+                  <div className="form-row">
+                    <FieldHelpLabel
+                      label={
+                        selectedAnn.type === 'highlight' ? 'Deckkraft' : 'Linienstärke'
+                      }
+                      help={
+                        selectedAnn.type === 'highlight'
+                          ? 'Transparenz der Markierung (0 = unsichtbar, 1 = voll).'
+                          : 'Strichstärke in Pixeln/Punkten für Linien und Rahmen.'
+                      }
+                    />
+                    {selectedAnn.type === 'highlight' ? (
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={0.9}
+                        step={0.05}
+                        value={selectedAnn.fillOpacity}
+                        onChange={(e) =>
+                          onUpdateAnnotation(selectedAnn.id, {
+                            fillOpacity: Number(e.target.value),
+                          })
+                        }
+                      />
+                    ) : (
+                      <input
+                        type="number"
+                        min={1}
+                        max={24}
+                        step={0.5}
+                        value={selectedAnn.strokeWidth}
+                        onChange={(e) =>
+                          onUpdateAnnotation(selectedAnn.id, {
+                            strokeWidth: Math.max(1, Number(e.target.value) || 2),
+                          })
+                        }
+                      />
+                    )}
+                  </div>
+                )}
+
+                {(selectedAnn.type === 'rect' || selectedAnn.type === 'ellipse') && (
+                  <div className="form-row">
+                    <FieldHelpLabel
+                      label="Füllung"
+                      help="Transparenz der Flächenfüllung (0 = nur Umrandung)."
+                    />
+                    <input
+                      type="range"
+                      min={0}
+                      max={0.85}
+                      step={0.05}
+                      value={selectedAnn.fillOpacity}
+                      onChange={(e) =>
+                        onUpdateAnnotation(selectedAnn.id, {
+                          fillOpacity: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                )}
+
+                {selectedAnn.type === 'arrow' && (
+                  <div className="form-row">
+                    <FieldHelpLabel label="Pfeilspitze" help="Spitze am Zielende der Linie." />
+                    <select
+                      value={selectedAnn.arrowHead}
+                      onChange={(e) =>
+                        onUpdateAnnotation(selectedAnn.id, {
+                          arrowHead: e.target.value as 'triangle' | 'none',
+                        })
+                      }
+                    >
+                      <option value="triangle">Dreieck</option>
+                      <option value="none">Ohne Spitze</option>
+                    </select>
+                  </div>
+                )}
+
+                {selectedAnn.type === 'stamp' && (
+                  <>
+                    <div className="form-row">
+                      <FieldHelpLabel
+                        label="Stempelart"
+                        help="Vordefinierte Beschriftung oder eigener Text."
+                      />
+                      <select
+                        value={selectedAnn.stampKind}
+                        onChange={(e) =>
+                          onUpdateAnnotation(selectedAnn.id, {
+                            stampKind: e.target.value as typeof selectedAnn.stampKind,
+                          })
+                        }
+                      >
+                        {STAMP_KIND_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <p className="muted-hint" style={{ margin: 0 }}>
+                      Vorschau: {stampDisplayLabel(selectedAnn)}
+                    </p>
+                  </>
+                )}
+
+                {selectedAnn.type === 'note' && (
+                  <div className="form-row">
+                    <FieldHelpLabel
+                      label="Darstellung"
+                      help="Kasten ist eine Notizfläche. Fahne ist eine kompakte Markierung mit Kommentar an der Stelle."
+                    />
+                    <select
+                      value={noteStyleOf(selectedAnn)}
+                      onChange={(e) => {
+                        const noteStyle = e.target.value === 'flag' ? 'flag' : 'box'
+                        const patch: Partial<Annotation> = { noteStyle }
+                        const color = (selectedAnn.color || '').toLowerCase()
+                        if (noteStyle === 'flag' && color === NOTE_BOX_COLOR) patch.color = NOTE_FLAG_COLOR
+                        if (noteStyle === 'box' && color === NOTE_FLAG_COLOR) patch.color = NOTE_BOX_COLOR
+                        onUpdateAnnotation(selectedAnn.id, patch)
+                      }}
+                    >
+                      <option value="box">Notizkasten</option>
+                      <option value="flag">Fahne</option>
+                    </select>
+                  </div>
+                )}
+
+                {(selectedAnn.type === 'note' ||
+                  selectedAnn.type === 'textbox' ||
+                  (selectedAnn.type === 'stamp' && selectedAnn.stampKind === 'custom')) && (
+                  <div className="form-row">
+                    <FieldHelpLabel
+                      label="Text"
+                      help={
+                        selectedAnn.type === 'stamp'
+                          ? 'Eigene Stempelbeschriftung.'
+                          : selectedAnn.type === 'note' && noteStyleOf(selectedAnn) === 'flag'
+                            ? 'Kommentar zur markierten Stelle. Erscheint in der Sprechblase und im gespeicherten PDF.'
+                            : 'Notiz- oder Textinhalt auf der Seite. Leer zeigt im Editor den Platzhalter.'
+                      }
+                    />
+                    <textarea
+                      value={selectedAnn.text}
+                      onChange={(e) =>
+                        onUpdateAnnotation(selectedAnn.id, { text: e.target.value })
+                      }
+                    />
+                  </div>
+                )}
+
                 <div className="btn-row">
                   <button type="button" className="btn danger" onClick={onDeleteSelected}>
                     Löschen
