@@ -49,6 +49,7 @@ import { HistoryStack } from './lib/history'
 import { searchPdf } from './lib/search'
 import { extractBookmarks } from './lib/outlines'
 import { PdfPasswordError, preparePdfBytes } from './lib/pdfDecrypt'
+import { isCheckboxMark } from './lib/pageGeometry'
 import { createFillDemo } from './lib/demoForm'
 import {
   catalogToLabelMap,
@@ -1344,14 +1345,7 @@ export default function App() {
       const created = fieldSuggestions.map((s, i) => {
         const id = createFieldId()
         ids.push(id)
-        const square =
-          s.rect.width >= 7 &&
-          s.rect.width <= 18 &&
-          s.rect.height >= 7 &&
-          s.rect.height <= 18 &&
-          s.rect.width / Math.max(0.1, s.rect.height) >= 0.7 &&
-          s.rect.width / Math.max(0.1, s.rect.height) <= 1.4
-        const type = square ? ('checkbox' as const) : ('text' as const)
+        const type = isCheckboxMark(s.rect) ? ('checkbox' as const) : ('text' as const)
         const name = defaultFieldName(type, used)
         used.push(name)
         return {

@@ -12,6 +12,7 @@ import {
   suggestEmptyCells,
   suggestFromUnderlines,
 } from './pageGeometry'
+import { preparePdfBytes } from './pdfDecrypt'
 
 describe('pageGeometry', () => {
   it('checkboxesFromShortStrokes pairs split edge strokes', () => {
@@ -44,6 +45,28 @@ describe('pageGeometry', () => {
       maxCellHeight: 30,
     })
     expect(fitted).toEqual({ x: 52, y: 102, width: 96, height: 16 })
+  })
+
+  it('fitRectToCell keeps printed checkbox squares at full size', () => {
+    const box = { x: 80, y: 108, width: 14.5, height: 14.5 }
+    const grid = {
+      xs: [50, 250],
+      ys: [100, 140],
+      cellFills: [box],
+    }
+    const fitted = fitRectToCell({ x: 84, y: 112, width: 8, height: 8 }, grid, {
+      inset: 1.5,
+    })
+    expect(fitted).toEqual(box)
+  })
+
+  it('suggestEmptyCells uses the printed checkbox square without inset', () => {
+    const box = { x: 40, y: 200, width: 14.5, height: 14.4 }
+    const suggestions = suggestEmptyCells(
+      { xs: [], ys: [], cellFills: [box] },
+      { existing: [] },
+    )
+    expect(suggestions).toEqual([box])
   })
 
   it('fitRectToCell prefers cell fills over line grid', () => {
@@ -247,6 +270,7 @@ describe('pageGeometry', () => {
       )
       // Four rows × five boxes on the printed form.
       expect(checkSugg.length).toBeGreaterThanOrEqual(20)
+      expect(checkSugg.every((s) => s.width >= 13.5 && s.height >= 13.5)).toBe(true)
       const bands = new Set(checkSugg.map((s) => Math.round(s.y / 10) * 10))
       expect(bands.size).toBeGreaterThanOrEqual(4)
     },
@@ -336,6 +360,41 @@ describe('pageGeometry', () => {
       expect(suggestions.length).toBeGreaterThan(15)
       const nameish = suggestions.filter((s) => s.width >= 100 && s.width <= 220 && s.height <= 22)
       expect(nameish.length).toBeGreaterThan(5)
+    },
+  )
+
+  const lkw = resolve(__dirname, '../../../T2testdata/untersuchungsbogen_lkw_fuehrerschein_neu.pdf')
+  it.skipIf(!existsSync(lkw))(
+    'suggestEmptyCells keeps LKW checkbox squares at printed size',
+    async () => {
+      const raw = readFileSync(lkw)
+      const plain = await preparePdfBytes(
+        raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer,
+      )
+      const pdf = await pdfjs.getDocument({
+        data: new Uint8Array(plain),
+        useSystemFonts: true,
+        isEvalSupported: false,
+      }).promise
+      const page = await pdf.getPage(1)
+      const viewport = page.getViewport({ scale: 1 })
+      const opList = await page.getOperatorList()
+      const grid = extractLineGrid(opList.fnArray, opList.argsArray, pdfjs.OPS, {
+        width: viewport.width,
+        height: viewport.height,
+      })
+      const checks = grid.cellFills.filter(isCheckboxMark)
+      expect(checks.length).toBeGreaterThanOrEqual(4)
+      const suggestions = suggestEmptyCells(grid, { existing: [] }).filter(isCheckboxMark)
+      expect(suggestions.length).toBeGreaterThanOrEqual(4)
+      for (const s of suggestions) {
+        const match = checks.find(
+          (c) => Math.abs(c.x - s.x) < 0.2 && Math.abs(c.y - s.y) < 0.2,
+        )
+        expect(match).toBeTruthy()
+        expect(s.width).toBeCloseTo(match!.width, 1)
+        expect(s.height).toBeCloseTo(match!.height, 1)
+      }
     },
   )
 })

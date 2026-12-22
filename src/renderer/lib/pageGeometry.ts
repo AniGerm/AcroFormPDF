@@ -423,7 +423,10 @@ function fitFromFills(rect: PdfRect, fills: PdfRect[], inset: number): PdfRect |
       best = f
     }
   }
-  return best ? insetRect(best, inset) : null
+  if (!best) return null
+  // Printed checkbox squares must keep the exact outline size.
+  if (isCheckboxMark(best)) return best
+  return insetRect(best, inset)
 }
 
 function fitFromLines(
@@ -457,10 +460,8 @@ function fitFromLines(
   if (!Number.isFinite(bottom) || !Number.isFinite(top) || top - bottom < 6) return null
   if (right - left > maxCellWidth || top - bottom > maxCellHeight) return null
 
-  const fitted = insetRect(
-    { x: left, y: bottom, width: right - left, height: top - bottom },
-    inset,
-  )
+  const cell = { x: left, y: bottom, width: right - left, height: top - bottom }
+  const fitted = isCheckboxMark(cell) ? cell : insetRect(cell, inset)
 
   const drawnTiny = rect.width < 36 || rect.height < 12
   if (!drawnTiny) {
@@ -661,7 +662,6 @@ export function suggestEmptyCells(
   const checkboxFills = fills
     .filter(isCheckboxMark)
     .filter((f) => !cellLooksLabeled(f, labeledTexts))
-    .map((f) => insetRect(f, Math.min(inset, 1)))
     .filter(isFree)
 
   const fromFills = fills

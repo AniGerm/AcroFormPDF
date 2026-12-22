@@ -2,7 +2,7 @@
 
 Desktop-Editor für PDF-Formulare (AcroForm) — Felder platzieren und taggen (z. B. für **T2med**), befüllen, annotieren und Dokumente bearbeiten. **Ohne Cloud, ohne OCR, ohne KI.**
 
-Aktuell: **v0.4.36** · [Releases](https://github.com/AniGerm/AcroFormPDF/releases)
+Aktuell: **v0.4.37** · [Releases](https://github.com/AniGerm/AcroFormPDF/releases)
 
 ## Installation
 
@@ -36,7 +36,7 @@ Aktuell: **v0.4.36** · [Releases](https://github.com/AniGerm/AcroFormPDF/releas
 ### Formular-Analyse
 
 - Zellen/Unterstriche auf **allen Seiten** erkennen und als Feldvorschläge anbieten
-- Checkbox-Erkennung inkl. gestrichelter/kurzstrichiger Quadrate
+- Checkbox-Erkennung inkl. gestrichelter/kurzstrichiger Quadrate; angelegte Checkboxen übernehmen die Größe des gedruckten Kastens
 - Tabellen-Zellen-Snap beim Platzieren
 
 ### T2med
