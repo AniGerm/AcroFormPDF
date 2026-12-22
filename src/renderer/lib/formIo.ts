@@ -35,6 +35,7 @@ import {
   withAnnotationDefaults,
 } from './annotationUtils'
 import { applyChrome } from './documentOps'
+import { loadPdfDocument, preparePdfBytes } from './pdfDecrypt'
 import { normalizeFieldsForPdf } from './t2Mapping'
 import { normalizeTextStyle, resolveStandardFont } from './textStyle'
 
@@ -465,7 +466,7 @@ function removeAllFields(doc: PDFDocument): void {
 }
 
 export async function getPageSizes(bytes: ArrayBuffer): Promise<PageSize[]> {
-  const doc = await PDFDocument.load(bytes, { ignoreEncryption: true })
+  const doc = await loadPdfDocument(bytes)
   return doc.getPages().map((p) => {
     const { width, height } = p.getSize()
     return { width, height }
@@ -473,7 +474,7 @@ export async function getPageSizes(bytes: ArrayBuffer): Promise<PageSize[]> {
 }
 
 export async function extractFields(bytes: ArrayBuffer): Promise<FormField[]> {
-  const doc = await PDFDocument.load(bytes, { ignoreEncryption: true })
+  const doc = await loadPdfDocument(bytes)
   const form = doc.getForm()
   const fields: FormField[] = []
   let tab = 0
@@ -921,7 +922,7 @@ export async function writeDocument(
   annotations: Annotation[] = [],
   meta?: DocumentMeta,
 ): Promise<Uint8Array> {
-  let working = sourceBytes
+  let working = await preparePdfBytes(sourceBytes)
   if (meta) {
     const chrome = await applyChrome(working, meta)
     working = chrome.buffer.slice(
@@ -930,7 +931,7 @@ export async function writeDocument(
     ) as ArrayBuffer
   }
 
-  const doc = await PDFDocument.load(working, { ignoreEncryption: true })
+  const doc = await loadPdfDocument(working)
   removeAllFields(doc)
   const form = doc.getForm()
 

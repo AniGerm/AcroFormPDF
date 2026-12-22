@@ -1,8 +1,9 @@
 import { PDFDocument, degrees, rgb, StandardFonts } from 'pdf-lib'
 import type { DocumentMeta, PageSize } from '../../shared/types'
+import { loadPdfDocument } from './pdfDecrypt'
 
 export async function getPageCount(bytes: ArrayBuffer): Promise<number> {
-  const doc = await PDFDocument.load(bytes, { ignoreEncryption: true })
+  const doc = await loadPdfDocument(bytes)
   return doc.getPageCount()
 }
 
@@ -11,7 +12,7 @@ export async function rotatePages(
   pageIndexes: number[],
   angle: 90 | 180 | 270,
 ): Promise<Uint8Array> {
-  const doc = await PDFDocument.load(bytes, { ignoreEncryption: true })
+  const doc = await loadPdfDocument(bytes)
   const pages = doc.getPages()
   for (const i of pageIndexes) {
     const page = pages[i]
@@ -26,7 +27,7 @@ export async function deletePages(
   bytes: ArrayBuffer,
   pageIndexes: number[],
 ): Promise<Uint8Array> {
-  const doc = await PDFDocument.load(bytes, { ignoreEncryption: true })
+  const doc = await loadPdfDocument(bytes)
   const sorted = [...pageIndexes].sort((a, b) => b - a)
   for (const i of sorted) {
     if (i >= 0 && i < doc.getPageCount() && doc.getPageCount() > 1) {
@@ -41,7 +42,7 @@ export async function insertBlankPage(
   atIndex: number,
   size?: PageSize,
 ): Promise<Uint8Array> {
-  const doc = await PDFDocument.load(bytes, { ignoreEncryption: true })
+  const doc = await loadPdfDocument(bytes)
   const pages = doc.getPages()
   const ref = pages[Math.min(atIndex, pages.length - 1)] ?? pages[0]
   const { width, height } = size ?? ref?.getSize() ?? { width: 595, height: 842 }
@@ -63,7 +64,7 @@ export async function extractPages(
   bytes: ArrayBuffer,
   pageIndexes: number[],
 ): Promise<Uint8Array> {
-  const src = await PDFDocument.load(bytes, { ignoreEncryption: true })
+  const src = await loadPdfDocument(bytes)
   const out = await PDFDocument.create()
   const copied = await out.copyPages(src, pageIndexes)
   for (const p of copied) out.addPage(p)
@@ -73,7 +74,7 @@ export async function extractPages(
 export async function mergePdfs(parts: ArrayBuffer[]): Promise<Uint8Array> {
   const out = await PDFDocument.create()
   for (const part of parts) {
-    const src = await PDFDocument.load(part, { ignoreEncryption: true })
+    const src = await loadPdfDocument(part)
     const pages = await out.copyPages(src, src.getPageIndices())
     for (const p of pages) out.addPage(p)
   }
@@ -87,7 +88,7 @@ export async function applyChrome(
   if (!meta.headerText && !meta.footerText && !meta.watermarkText) {
     return new Uint8Array(bytes)
   }
-  const doc = await PDFDocument.load(bytes, { ignoreEncryption: true })
+  const doc = await loadPdfDocument(bytes)
   const font = await doc.embedFont(StandardFonts.Helvetica)
   for (const page of doc.getPages()) {
     const { width, height } = page.getSize()
@@ -126,7 +127,7 @@ export async function applyChrome(
 
 /** Flatten AcroForm appearances into page content and remove fields. */
 export async function flattenForm(bytes: ArrayBuffer): Promise<Uint8Array> {
-  const doc = await PDFDocument.load(bytes, { ignoreEncryption: true })
+  const doc = await loadPdfDocument(bytes)
   const form = doc.getForm()
   try {
     form.flatten()
@@ -164,7 +165,7 @@ export async function flattenForm(bytes: ArrayBuffer): Promise<Uint8Array> {
 
 /** PDF/A-light: flatten forms best-effort and tag metadata. Not a certified PDF/A. */
 export async function exportPdfALight(bytes: ArrayBuffer): Promise<Uint8Array> {
-  const doc = await PDFDocument.load(bytes, { ignoreEncryption: true })
+  const doc = await loadPdfDocument(bytes)
   try {
     const form = doc.getForm()
     form.flatten()

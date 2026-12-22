@@ -48,6 +48,7 @@ import {
 import { HistoryStack } from './lib/history'
 import { searchPdf } from './lib/search'
 import { extractBookmarks } from './lib/outlines'
+import { PdfPasswordError, preparePdfBytes } from './lib/pdfDecrypt'
 import { createFillDemo } from './lib/demoForm'
 import {
   catalogToLabelMap,
@@ -108,6 +109,17 @@ function sameDocPath(a: string | null | undefined, b: string | null | undefined)
 function fileTitle(path: string | null, fallback = 'Unbenannt.pdf') {
   if (!path) return fallback
   return path.split(/[/\\]/).pop() || fallback
+}
+
+async function openablePdfBytes(data: ArrayBuffer): Promise<ArrayBuffer> {
+  try {
+    return await preparePdfBytes(data)
+  } catch (err) {
+    if (!(err instanceof PdfPasswordError)) throw err
+    const password = window.prompt('Dieses PDF ist passwortgeschützt. Bitte Passwort eingeben:')
+    if (password == null) throw new Error('Öffnen abgebrochen: Passwort fehlt.')
+    return await preparePdfBytes(data, password)
+  }
 }
 
 export default function App() {
@@ -269,7 +281,7 @@ export default function App() {
         const loaded: DocTab[] = []
         const extractErrors: string[] = []
         for (const file of entries) {
-          const copy = file.data.slice(0)
+          const copy = await openablePdfBytes(file.data.slice(0))
           const sizes = await getPageSizes(copy.slice(0))
           let fields: FormField[] = []
           try {
@@ -904,7 +916,9 @@ export default function App() {
         case 'merge': {
           const files = await window.acroform.openPdfDialog()
           if (!files?.length) break
-          const parts = active ? [await buildBytes(active), ...files.map((f) => f.data)] : files.map((f) => f.data)
+          const extra = []
+          for (const file of files) extra.push(await openablePdfBytes(file.data.slice(0)))
+          const parts = active ? [await buildBytes(active), ...extra] : extra
           const merged = await mergePdfs(parts)
           const buffer = merged.buffer.slice(
             merged.byteOffset,

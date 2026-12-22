@@ -2,7 +2,7 @@
 
 Desktop-Editor für PDF-Formulare (AcroForm) — Felder platzieren und taggen (z. B. für **T2med**), befüllen, annotieren und Dokumente bearbeiten. **Ohne Cloud, ohne OCR, ohne KI.**
 
-Aktuell: **v0.4.35** · [Releases](https://github.com/AniGerm/AcroFormPDF/releases)
+Aktuell: **v0.4.36** · [Releases](https://github.com/AniGerm/AcroFormPDF/releases)
 
 ## Installation
 
@@ -21,6 +21,7 @@ Aktuell: **v0.4.35** · [Releases](https://github.com/AniGerm/AcroFormPDF/releas
 - Maximiertes Fenster mit Menüleiste (Linux/GNOME)
 - Schließen mit Speichern / Verwerfen / Abbrechen bei ungesicherten Änderungen
 - PDFs aus dem Dateimanager öffnen (Dateizuordnung / Kommandozeile)
+- Verschlüsselte PDFs (Standard, oft ohne Passwort) öffnen und unverschlüsselt speichern
 
 ### Formularfelder
 
@@ -79,6 +80,7 @@ Aktuell: **v0.4.35** · [Releases](https://github.com/AniGerm/AcroFormPDF/releas
 - Keine Zertifikats-/PKI-Verwaltung (Signatur = Feld + Darstellungstext)
 - Schwärzung und PDF/A sind praxis-tauglich, nicht forensisch/zertifiziert
 - Klartext-Verknüpfungen sind App-seitig (`_acroform.json` / Session); T2 füllt nur die ICD-Codes
+- Bereits mit älteren Versionen gemischt gespeicherte verschlüsselte PDFs können beschädigt bleiben; Original erneut öffnen
 
 ## Entwicklung
 
