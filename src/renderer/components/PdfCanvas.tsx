@@ -7,7 +7,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import * as pdfjs from 'pdfjs-dist'
-import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { canvasOutputScale } from '../lib/pdfjsClient'
 import { pdfRectToScreen, screenRectToPdf } from '../lib/coords'
 import { snapFieldPlacement, type SnapGuide } from '../lib/fieldSnap'
 import {
@@ -45,8 +45,6 @@ import {
 } from '../lib/annotationUtils'
 import { cssFontFamily, cssFontWeight, normalizeTextStyle } from '../lib/textStyle'
 
-pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker
-
 type Handle = 'nw' | 'ne' | 'sw' | 'se'
 
 interface Props {
@@ -70,8 +68,10 @@ interface Props {
   onSelectSearchHit?: (index: number) => void
   onSelect: (ids: string[]) => void
   onSelectAnnotation: (id: string | null) => void
-  onChangeFields: (fields: FormField[]) => void
+  onChangeFields: (fields: FormField[], options?: { history?: boolean }) => void
   onChangeAnnotations: (annotations: Annotation[], options?: { history?: boolean }) => void
+  /** After placing a field/annotation, return to mouse/select so the tool does not stick. */
+  onPlaced?: () => void
   onPlaceFavorite?: FormField | null
   consumePlaceFavorite?: () => void
   onPageVisible?: (pageIndex: number) => void
@@ -115,6 +115,7 @@ interface DragState {
   pageIndex: number
   drawStart?: { x: number; y: number }
   inkScreen?: { x: number; y: number }[]
+  historyPushed?: boolean
 }
 
 const FIELD_TOOLS: ToolMode[] = [
@@ -337,9 +338,11 @@ export default function PdfCanvas({
   onFieldSuggestions,
   onToggleSuggestion,
   onButtonAction,
+  onPlaced,
 }: Props) {
   const [pageCount, setPageCount] = useState(0)
   const [gridsVersion, setGridsVersion] = useState(0)
+  const [outputScale, setOutputScale] = useState(() => canvasOutputScale())
   const lastAnalyzedRequestRef = useRef(0)
   const pdfDocRef = useRef<pdfjs.PDFDocumentProxy | null>(null)
   const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([])
@@ -379,6 +382,21 @@ export default function PdfCanvas({
   editingAnnIdRef.current = editingAnnId
 
   useEffect(() => {
+    const syncScale = () => {
+      const next = canvasOutputScale()
+      setOutputScale((prev) => (prev === next ? prev : next))
+    }
+    syncScale()
+    const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+    mq.addEventListener('change', syncScale)
+    window.addEventListener('resize', syncScale)
+    return () => {
+      mq.removeEventListener('change', syncScale)
+      window.removeEventListener('resize', syncScale)
+    }
+  }, [])
+
+  useEffect(() => {
     let cancelled = false
     let localDoc: pdfjs.PDFDocumentProxy | null = null
     void (async () => {
@@ -402,22 +420,24 @@ export default function PdfCanvas({
         })
         if (cancelled) return
 
-        for (let i = 1; i <= pdf.numPages; i++) {
-          const page = await pdf.getPage(i)
+        const renderPageAt = async (pageNumber: number) => {
+          const page = await pdf.getPage(pageNumber)
           if (cancelled) return
-          const viewport = page.getViewport({ scale: zoom })
-          let canvas = canvasRefs.current[i - 1]
-          // One more frame if the page strip was still mounting.
+          const cssViewport = page.getViewport({ scale: zoom })
+          const viewport = page.getViewport({ scale: zoom * outputScale })
+          let canvas = canvasRefs.current[pageNumber - 1]
           if (!canvas) {
             await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
             if (cancelled) return
-            canvas = canvasRefs.current[i - 1]
+            canvas = canvasRefs.current[pageNumber - 1]
           }
-          if (!canvas) continue
+          if (!canvas) return
           const ctx = canvas.getContext('2d')
-          if (!ctx) continue
-          canvas.width = viewport.width
-          canvas.height = viewport.height
+          if (!ctx) return
+          canvas.width = Math.max(1, Math.floor(viewport.width))
+          canvas.height = Math.max(1, Math.floor(viewport.height))
+          canvas.style.width = `${cssViewport.width}px`
+          canvas.style.height = `${cssViewport.height}px`
           // Own HTML overlays draw fields; skip pdf.js widget appearances
           // so saved values are not shown twice (canvas + overlay).
           await page.render({
@@ -425,6 +445,16 @@ export default function PdfCanvas({
             viewport,
             annotationMode: pdfjs.AnnotationMode.DISABLE,
           }).promise
+        }
+
+        // First page immediately so the window is usable; remaining pages after.
+        if (pdf.numPages >= 1) await renderPageAt(1)
+        for (let i = 2; i <= pdf.numPages; i++) {
+          if (cancelled) return
+          await renderPageAt(i)
+          if (i % 2 === 0) {
+            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+          }
         }
 
         // Table-line grid after first paint — must not block page rendering.
@@ -458,7 +488,7 @@ export default function PdfCanvas({
         void localDoc.destroy()
       }
     }
-  }, [data, zoom])
+  }, [data, zoom, outputScale])
 
   useEffect(() => {
     if (!analyzeRequestId || !onFieldSuggestions) return
@@ -642,11 +672,16 @@ export default function PdfCanvas({
   )
 
   const commitFields = useCallback(
-    (next: FormField[]) => onChangeFields(next),
+    (next: FormField[], options?: { history?: boolean }) => onChangeFields(next, options),
     [onChangeFields],
   )
+  const pushDragHistory = (d: DragState) => {
+    if (d.historyPushed) return { history: false }
+    d.historyPushed = true
+    return { history: true }
+  }
   const commitAnns = useCallback(
-    (next: Annotation[]) => onChangeAnnotations(next),
+    (next: Annotation[], options?: { history?: boolean }) => onChangeAnnotations(next, options),
     [onChangeAnnotations],
   )
 
@@ -960,23 +995,11 @@ export default function PdfCanvas({
       }
 
       if (d.kind === 'move' || d.kind === 'resize') {
-        const primaryId = d.ids[0]
-        const primaryOrigin = primaryId ? d.origin.get(primaryId) : null
-        let moveDx = dx
-        let moveDy = -dy
-        let guides: SnapGuide[] = []
-        if (d.kind === 'move' && primaryOrigin && primaryId) {
-          const tentative = {
-            ...primaryOrigin,
-            x: primaryOrigin.x + dx,
-            y: primaryOrigin.y - dy,
-          }
-          const aligned = snap(tentative, d.pageIndex, d.ids)
-          moveDx = aligned.rect.x - primaryOrigin.x
-          moveDy = aligned.rect.y - primaryOrigin.y
-          guides = aligned.guides
-        }
-        setSnapGuides(guides.length ? { pageIndex: d.pageIndex, guides } : null)
+        const moveDx = dx
+        const moveDy = -dy
+        // Follow the pointer 1:1 while dragging. Snap only on release, otherwise
+        // fields jump a few pixels whenever they graze another edge or the grid.
+        setSnapGuides(null)
         commitFields(
           fieldsRef.current.map((f) => {
             if (!d.ids.includes(f.id)) return f
@@ -1008,8 +1031,9 @@ export default function PdfCanvas({
               }
             }
             const raw = screenRectToPdf({ left, top, width: w, height: h }, pageH, 1)
-            return { ...f, rect: snap(raw, d.pageIndex, d.ids).rect }
+            return { ...f, rect: raw }
           }),
+          pushDragHistory(d),
         )
         return
       }
@@ -1049,6 +1073,7 @@ export default function PdfCanvas({
           annsRef.current.map((a) =>
             a.id === d.annId ? { ...a, rect, points: ann.type === 'ink' ? points : a.points } : a,
           ),
+          pushDragHistory(d),
         )
       }
     }
@@ -1086,6 +1111,7 @@ export default function PdfCanvas({
         onSelect([])
         onSelectAnnotation(ann.id)
         setInkPreview(null)
+        onPlaced?.()
       } else if (d.kind === 'draw' && d.drawStart) {
         const pt = localPoint(d.pageIndex, e.clientX, e.clientY)
         let left = Math.min(d.drawStart.x, pt.x)
@@ -1113,6 +1139,7 @@ export default function PdfCanvas({
           commitFields([...fieldsRef.current, field])
           onSelect([field.id])
           onSelectAnnotation(null)
+          onPlaced?.()
         } else if (ANN_TOOLS.includes(tool)) {
           const tiny = width < 18 && height < 18
           const type = annTypeFromTool(tool)
@@ -1144,23 +1171,49 @@ export default function PdfCanvas({
           onSelect([])
           onSelectAnnotation(ann.id)
           if (type === 'note' || type === 'textbox') setEditingAnnId(ann.id)
+          onPlaced?.()
         }
         setDrawPreview(null)
       } else if (d.kind === 'move' || d.kind === 'resize') {
-        // Manual resize/move must keep the user size — never re-fit into a table cell.
-        commitFields(
-          fieldsRef.current.map((f) => {
-            if (!d.ids.includes(f.id)) return f
-            const placed = snap(f.rect, d.pageIndex, d.ids)
-            return { ...f, rect: placed.rect }
-          }),
-        )
+        const moved = Math.hypot(e.clientX - d.startX, e.clientY - d.startY)
+        if (moved < 3) {
+          commitFields(
+            fieldsRef.current.map((f) => {
+              const o = d.origin.get(f.id)
+              return o ? { ...f, rect: { ...o } } : f
+            }),
+            { history: false },
+          )
+        } else {
+          // Manual resize/move must keep the user size — never re-fit into a table cell.
+          commitFields(
+            fieldsRef.current.map((f) => {
+              if (!d.ids.includes(f.id)) return f
+              const placed = snap(f.rect, d.pageIndex, d.ids)
+              return { ...f, rect: placed.rect }
+            }),
+            { history: false },
+          )
+        }
       } else if ((d.kind === 'move-ann' || d.kind === 'resize-ann') && d.annId) {
-        commitAnns(
-          annsRef.current.map((a) =>
-            a.id === d.annId ? { ...a, rect: snap(a.rect, d.pageIndex).rect } : a,
-          ),
-        )
+        const moved = Math.hypot(e.clientX - d.startX, e.clientY - d.startY)
+        if (moved < 3 && d.annOrigin) {
+          commitAnns(
+            annsRef.current.map((a) =>
+              a.id === d.annId
+                ? { ...a, rect: { ...d.annOrigin! }, points: d.annPoints ?? a.points }
+                : a,
+            ),
+            { history: false },
+          )
+        } else {
+          commitAnns(
+            annsRef.current.map((a) =>
+              a.id === d.annId ? { ...a, rect: snap(a.rect, d.pageIndex).rect } : a,
+            ),
+            { history: false },
+          )
+        }
         if (d.kind === 'move-ann') startAnnEditFromClick(e, press)
       }
 
@@ -1179,6 +1232,7 @@ export default function PdfCanvas({
     commitAnns,
     commitFields,
     gridSize,
+    onPlaced,
     onSelect,
     onSelectAnnotation,
     pageSizes,
@@ -1385,7 +1439,7 @@ export default function PdfCanvas({
         return (
           <div
             key={i}
-            className="page-wrap"
+            className={`page-wrap${tool !== 'select' && tool !== 'fill' ? ' placing' : ''}`}
             ref={(el) => {
               pageRefs.current[i] = el
             }}

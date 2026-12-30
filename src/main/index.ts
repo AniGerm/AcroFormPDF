@@ -153,7 +153,7 @@ function createWindow(): BrowserWindow {
     }
   })
   win.once('ready-to-show', reveal)
-  const showFallback = setTimeout(reveal, 2500)
+  const showFallback = setTimeout(reveal, 400)
   win.webContents.on('did-finish-load', () => {
     clearTimeout(showFallback)
     reveal()

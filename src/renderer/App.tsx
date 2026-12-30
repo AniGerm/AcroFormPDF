@@ -7,6 +7,7 @@ import Sidebar from './components/Sidebar'
 import SettingsModal from './components/SettingsModal'
 import DocTabs from './components/DocTabs'
 import NavPanel from './components/NavPanel'
+import PanelSplitter from './components/PanelSplitter'
 import ShortcutsModal from './components/ShortcutsModal'
 import SaveOptionsModal from './components/SaveOptionsModal'
 import {
@@ -49,6 +50,7 @@ import { HistoryStack } from './lib/history'
 import { searchPdf } from './lib/search'
 import { extractBookmarks } from './lib/outlines'
 import { PdfPasswordError, preparePdfBytes } from './lib/pdfDecrypt'
+import { canvasOutputScale } from './lib/pdfjsClient'
 import { isCheckboxMark } from './lib/pageGeometry'
 import { createFillDemo } from './lib/demoForm'
 import {
@@ -110,6 +112,26 @@ function sameDocPath(a: string | null | undefined, b: string | null | undefined)
 function fileTitle(path: string | null, fallback = 'Unbenannt.pdf') {
   if (!path) return fallback
   return path.split(/[/\\]/).pop() || fallback
+}
+
+const NAV_WIDTH_KEY = 'acroform.navWidth'
+const SIDEBAR_WIDTH_KEY = 'acroform.sidebarWidth'
+const NAV_WIDTH_DEFAULT = 220
+const SIDEBAR_WIDTH_DEFAULT = 320
+const NAV_WIDTH_MIN = 160
+const NAV_WIDTH_MAX = 420
+const SIDEBAR_WIDTH_MIN = 240
+const SIDEBAR_WIDTH_MAX = 560
+const PANEL_RAIL = 40
+
+function readStoredWidth(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = Number(localStorage.getItem(key))
+    if (!Number.isFinite(raw)) return fallback
+    return Math.min(max, Math.max(min, Math.round(raw)))
+  } catch {
+    return fallback
+  }
 }
 
 async function openablePdfBytes(data: ArrayBuffer): Promise<ArrayBuffer> {
@@ -175,6 +197,13 @@ export default function App() {
     closeTabId?: string
   } | null>(null)
   const [navOpen, setNavOpen] = useState(true)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [navWidth, setNavWidth] = useState(() =>
+    readStoredWidth(NAV_WIDTH_KEY, NAV_WIDTH_DEFAULT, NAV_WIDTH_MIN, NAV_WIDTH_MAX),
+  )
+  const [sidebarWidth, setSidebarWidth] = useState(() =>
+    readStoredWidth(SIDEBAR_WIDTH_KEY, SIDEBAR_WIDTH_DEFAULT, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX),
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
@@ -217,14 +246,60 @@ export default function App() {
       setSettings(s)
       setZoom(s.lastZoom || 1.15)
       setFavorites(await window.acroform.getFavorites())
-      try {
-        setIcdLabelMap(catalogToLabelMap(await window.acroform.getIcdCatalog()))
-      } catch {
-        /* seed missing in some test envs */
-      }
       if (s.checkUpdatesOnStart) void window.acroform.checkUpdate().catch(() => undefined)
     })()
   }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    const loadCatalog = () => {
+      void window.acroform
+        .getIcdCatalog()
+        .then((entries) => {
+          if (cancelled) return
+          const map = catalogToLabelMap(entries)
+          setIcdLabelMap(map)
+          setTabs((prev) =>
+            prev.map((t) => {
+              if (!t.fields.some((f) => f.icdKlartextFieldId)) return t
+              return {
+                ...t,
+                fields: evaluateCalculations(
+                  syncIcdKlartexte(prepareIcdFieldsAfterLoad(t.fields), map),
+                ),
+              }
+            }),
+          )
+        })
+        .catch(() => undefined)
+    }
+    const idle = window.setTimeout(loadCatalog, 0)
+    return () => {
+      cancelled = true
+      window.clearTimeout(idle)
+    }
+  }, [])
+
+  const fillMode = tool === 'fill'
+  useEffect(() => {
+    setSidebarOpen(!fillMode)
+  }, [fillMode])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(NAV_WIDTH_KEY, String(navWidth))
+    } catch {
+      /* ignore */
+    }
+  }, [navWidth])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth))
+    } catch {
+      /* ignore */
+    }
+  }, [sidebarWidth])
 
   const withIcdSync = useCallback(
     (fields: FormField[]) =>
@@ -694,16 +769,20 @@ export default function App() {
     }
     let cancelled = false
     void (async () => {
+      // Let the main canvas paint the first page before thumbnail work starts.
+      await new Promise<void>((resolve) => {
+        window.setTimeout(resolve, 60)
+      })
+      if (cancelled) return
       const pdf = await pdfjs.getDocument({
         data: new Uint8Array(active.data.slice(0)),
         useSystemFonts: true,
         isEvalSupported: false,
-        disableWorker: true,
       } as Parameters<typeof pdfjs.getDocument>[0]).promise
       const thumbs: (string | null)[] = []
       const outlines = await extractBookmarks(pdf)
-      // Nav column ~220px; render for CSS width × DPR so HiDPI thumbs stay sharp.
-      const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2.5)
+      if (!cancelled) setBookmarks(outlines)
+      const dpr = canvasOutputScale()
       const targetCssWidth = 184
       for (let i = 1; i <= pdf.numPages; i++) {
         if (cancelled) return
@@ -723,11 +802,9 @@ export default function App() {
         ctx.imageSmoothingQuality = 'high'
         await page.render({ canvasContext: ctx, viewport }).promise
         thumbs.push(canvas.toDataURL('image/jpeg', 0.88))
+        if (!cancelled && (i === 1 || i % 3 === 0)) setThumbnails([...thumbs])
       }
-      if (!cancelled) {
-        setThumbnails(thumbs)
-        setBookmarks(outlines)
-      }
+      if (!cancelled) setThumbnails(thumbs)
     })()
     return () => {
       cancelled = true
@@ -745,8 +822,11 @@ export default function App() {
   }, [active])
 
   const changeFields = useCallback(
-    (fields: FormField[]) => {
-      patchActive((t) => ({ ...t, fields: withIcdSync(fields), dirty: true }))
+    (fields: FormField[], options?: { history?: boolean }) => {
+      patchActive(
+        (t) => ({ ...t, fields: withIcdSync(fields), dirty: true }),
+        options?.history !== false,
+      )
     },
     [patchActive, withIcdSync],
   )
@@ -1315,6 +1395,14 @@ export default function App() {
         }
       }
 
+      if (e.key === 'Escape' && !typing) {
+        if (tool !== 'select' && tool !== 'fill') {
+          e.preventDefault()
+          setTool('select')
+        }
+        return
+      }
+
       if (e.key !== 'Delete' && e.key !== 'Backspace') return
       if (!selectedIds.length && !selectedAnnotationId) return
       if (typing && target) {
@@ -1335,7 +1423,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [handleMenu, selectedAnnotationId, selectedIds.length])
+  }, [handleMenu, selectedAnnotationId, selectedIds.length, tool])
 
   const acceptFieldSuggestions = useCallback(() => {
     if (!fieldSuggestions.length) return
@@ -1469,6 +1557,8 @@ export default function App() {
         onZoom={setZoom}
         onSettings={() => setSettingsOpen(true)}
         onToggleNav={() => setNavOpen((v) => !v)}
+        onToggleSidebar={() => setSidebarOpen((v) => !v)}
+        sidebarOpen={sidebarOpen}
         onAnalyze={() => void handleMenu('analyze-form')}
       />
 
@@ -1490,35 +1580,53 @@ export default function App() {
         onNew={() => void openFiles()}
       />
 
-      <div className="workspace">
-        <NavPanel
-          open={navOpen}
-          pageCount={active?.pageSizes.length ?? 0}
-          currentPage={currentPage}
-          thumbnails={thumbnails}
-          bookmarks={bookmarks}
-          searchQuery={searchQuery}
-          searchHits={searchHits}
-          activeSearchIndex={activeSearchIndex}
-          onSearchQuery={(q) => {
-            setSearchQuery(q)
-            if (!q.trim()) {
-              setSearchHits([])
-              setActiveSearchIndex(-1)
-              setLastSearchedQuery('')
-            }
-          }}
-          onSearch={() => void runSearch()}
-          onSearchNext={searchNext}
-          onSearchPrev={searchPrev}
-          onGotoHit={goToSearchHit}
-          onGotoPage={(i) => {
-            setCurrentPage(i)
-            setScrollToPage(i)
-            setTimeout(() => setScrollToPage(null), 400)
-          }}
-          viewportSlices={viewportSlices}
-        />
+      <div
+        className="workspace"
+        style={{
+          ['--nav-col' as string]: `${navOpen ? navWidth : PANEL_RAIL}px`,
+          ['--sidebar-col' as string]: `${sidebarOpen ? sidebarWidth : PANEL_RAIL}px`,
+        }}
+      >
+        <div className="panel-slot">
+          <NavPanel
+            open={navOpen}
+            onToggle={() => setNavOpen((v) => !v)}
+            pageCount={active?.pageSizes.length ?? 0}
+            currentPage={currentPage}
+            thumbnails={thumbnails}
+            bookmarks={bookmarks}
+            searchQuery={searchQuery}
+            searchHits={searchHits}
+            activeSearchIndex={activeSearchIndex}
+            onSearchQuery={(q) => {
+              setSearchQuery(q)
+              if (!q.trim()) {
+                setSearchHits([])
+                setActiveSearchIndex(-1)
+                setLastSearchedQuery('')
+              }
+            }}
+            onSearch={() => void runSearch()}
+            onSearchNext={searchNext}
+            onSearchPrev={searchPrev}
+            onGotoHit={goToSearchHit}
+            onGotoPage={(i) => {
+              setCurrentPage(i)
+              setScrollToPage(i)
+              setTimeout(() => setScrollToPage(null), 400)
+            }}
+            viewportSlices={viewportSlices}
+          />
+          {navOpen && (
+            <PanelSplitter
+              side="left"
+              width={navWidth}
+              min={NAV_WIDTH_MIN}
+              max={NAV_WIDTH_MAX}
+              onWidth={setNavWidth}
+            />
+          )}
+        </div>
 
         <main className="canvas-pane">
           {!active && (
@@ -1590,8 +1698,15 @@ export default function App() {
                 onCopySelected={() => void handleMenu('copy')}
                 onPasteSelected={() => void handleMenu('paste')}
                 onDuplicateSelected={() => void handleMenu('duplicate')}
-                onShowFieldProps={() => setSidebarTab('fields')}
-                onShowAnnProps={() => setSidebarTab('marks')}
+                onShowFieldProps={() => {
+                  setSidebarOpen(true)
+                  setSidebarTab('fields')
+                }}
+                onShowAnnProps={() => {
+                  setSidebarOpen(true)
+                  setSidebarTab('marks')
+                }}
+                onPlaced={() => setTool('select')}
                 analyzeRequestId={analyzeRequestId}
                 analyzePageIndex={currentPage}
                 fieldSuggestions={fieldSuggestions}
@@ -1605,6 +1720,28 @@ export default function App() {
           )}
         </main>
 
+        <div className="panel-slot">
+        {sidebarOpen && (
+          <PanelSplitter
+            side="right"
+            width={sidebarWidth}
+            min={SIDEBAR_WIDTH_MIN}
+            max={SIDEBAR_WIDTH_MAX}
+            onWidth={setSidebarWidth}
+          />
+        )}
+        {!sidebarOpen ? (
+          <aside className="sidebar-rail" aria-label="Eigenschaften eingeklappt">
+            <button
+              type="button"
+              className="panel-rail-btn"
+              onClick={() => setSidebarOpen(true)}
+              title="Eigenschaften ausklappen"
+            >
+              Eigenschaften
+            </button>
+          </aside>
+        ) : (
         <Sidebar
           tab={sidebarTab}
           onTab={setSidebarTab}
@@ -1658,6 +1795,8 @@ export default function App() {
           onExportFavorites={() => void handleMenu('export-favorites')}
           onImportFavorites={() => void handleMenu('import-favorites')}
         />
+        )}
+        </div>
       </div>
 
       <SettingsModal

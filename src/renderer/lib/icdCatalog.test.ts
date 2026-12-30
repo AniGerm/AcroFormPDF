@@ -130,4 +130,16 @@ describe('syncIcdKlartexte', () => {
       'Posttraumatische Belastungsstörung',
     )
   })
+
+  it('leaves Klartext unchanged when the catalog is still empty', () => {
+    const icd = field({
+      id: 'icd1',
+      name: 'ICD',
+      value: 'F06.3 G',
+      icdKlartextFieldId: 'klar1',
+    })
+    const klar = field({ id: 'klar1', name: 'Klar', value: 'gespeichert' })
+    const out = syncIcdKlartexte([icd, klar], {})
+    expect(out.find((f) => f.id === 'klar1')?.value).toBe('gespeichert')
+  })
 })

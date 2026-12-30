@@ -70,6 +70,9 @@ export function syncIcdKlartexte(
   fields: FormField[],
   catalog: IcdLabelMap,
 ): FormField[] {
+  const catalogSize = catalog instanceof Map ? catalog.size : Object.keys(catalog).length
+  // Empty catalog would resolve every code to "" and wipe stored Klartext.
+  if (!catalogSize) return fields
   const byId = new Map(fields.map((f) => [f.id, f]))
   const updates = new Map<string, string>()
   for (const f of fields) {

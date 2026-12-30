@@ -2,12 +2,12 @@
 
 Desktop-Editor für PDF-Formulare (AcroForm) — Felder platzieren und taggen (z. B. für **T2med**), befüllen, annotieren und Dokumente bearbeiten. **Ohne Cloud, ohne OCR, ohne KI.**
 
-Aktuell: **v0.4.37** · [Releases](https://github.com/AniGerm/AcroFormPDF/releases)
+Aktuell: **v0.4.38** · [Releases](https://github.com/AniGerm/AcroFormPDF/releases)
 
 ## Installation
 
 - **Linux:** `.deb` oder `.AppImage` aus den [Releases](https://github.com/AniGerm/AcroFormPDF/releases)
-- **Windows:** `AcroForm-PDF-Setup-….exe`
+- **Windows:** `AcroForm-PDF-Setup-….exe` installieren (Startmenü, Deinstallation, „Öffnen mit“ für PDFs). Optional: `AcroForm-PDF-Portable-….exe`
 - Optional: In-App-Update-Check gegen GitHub Releases
 
 ## Funktionen
@@ -16,7 +16,9 @@ Aktuell: **v0.4.37** · [Releases](https://github.com/AniGerm/AcroFormPDF/releas
 
 - Mehrere Dokumente in Tabs; Zuletzt geöffnete PDFs
 - Undo/Redo; Felder kopieren, einfügen, duplizieren
-- Navigation: Thumbnails, Lesezeichen, Textsuche
+- Navigation: Thumbnails, Lesezeichen, Textsuche; linke und rechte Leiste einklappbar und in der Breite ziehbar
+- Mausmodus zum Auswählen/Verschieben; nach dem Anlegen eines Feldes zurück zur Maus
+- Scharfe PDF-Vorschau auf HiDPI-/Windows-Skalierung
 - Zoom (Breite / ganze Seite), Ansichtsdrehung, Raster + Fanglinien, Dark Mode
 - Maximiertes Fenster mit Menüleiste (Linux/GNOME)
 - Schließen mit Speichern / Verwerfen / Abbrechen bei ungesicherten Änderungen

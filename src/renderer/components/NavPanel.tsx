@@ -12,6 +12,7 @@ export interface ViewportSlice {
 
 interface Props {
   open: boolean
+  onToggle: () => void
   pageCount: number
   currentPage: number
   thumbnails: (string | null)[]
@@ -30,6 +31,7 @@ interface Props {
 
 export default function NavPanel({
   open,
+  onToggle,
   pageCount,
   currentPage,
   thumbnails,
@@ -68,10 +70,43 @@ export default function NavPanel({
     return map
   }, [viewportSlices])
 
-  if (!open) return null
+  if (!open) {
+    return (
+      <aside className="nav-panel collapsed" aria-label="Seitenvorschau eingeklappt">
+        <button
+          type="button"
+          className="panel-rail-btn"
+          onClick={onToggle}
+          title="Seitenvorschau ausklappen"
+        >
+          Seiten
+        </button>
+        {pageCount > 0 && (
+          <div className="nav-rail-pages">
+            {Array.from({ length: pageCount }, (_, i) => (
+              <button
+                key={i}
+                type="button"
+                className={`nav-rail-page${currentPage === i ? ' current' : ''}`}
+                onClick={() => onGotoPage(i)}
+                title={`Seite ${i + 1}`}
+              >
+                {i + 1}
+              </button>
+            ))}
+          </div>
+        )}
+      </aside>
+    )
+  }
   return (
     <aside className="nav-panel">
-      <h3 className="panel-title">Suche</h3>
+      <div className="panel-head">
+        <h3 className="panel-title">Suche</h3>
+        <button type="button" className="panel-rail-btn compact" onClick={onToggle} title="Seitenvorschau einklappen">
+          «
+        </button>
+      </div>
       <div className="form-row" style={{ marginBottom: 10 }}>
         <input
           value={searchQuery}

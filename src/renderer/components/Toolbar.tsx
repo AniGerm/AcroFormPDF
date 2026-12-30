@@ -14,6 +14,7 @@ import {
   MousePointer2,
   NotebookPen,
   PanelLeft,
+  PanelRight,
   PenLine,
   Pencil,
   Printer,
@@ -49,19 +50,18 @@ interface Props {
   onZoom: (zoom: number) => void
   onSettings: () => void
   onToggleNav: () => void
+  onToggleSidebar: () => void
+  sidebarOpen: boolean
   onAnalyze?: () => void
 }
 
-/** Bearbeiten stays highlighted for any placement/markup tool; only Befüllen is exclusive. */
 function isToolActive(current: ToolMode, id: ToolMode): boolean {
-  if (id === 'fill') return current === 'fill'
-  if (id === 'select') return current !== 'fill'
   return current === id
 }
 
 const TOOL_GROUPS: { id: ToolMode; label: string; title: string; Icon: LucideIcon }[][] = [
   [
-    { id: 'select', label: 'Bearbeiten', title: 'Felder bearbeiten', Icon: MousePointer2 },
+    { id: 'select', label: 'Maus', title: 'Maus / Auswahl — Felder wählen und verschieben (Esc)', Icon: MousePointer2 },
     { id: 'fill', label: 'Befüllen', title: 'Felder befüllen', Icon: Pencil },
   ],
   [
@@ -141,6 +141,8 @@ export default function Toolbar(props: Props) {
     onZoom,
     onSettings,
     onToggleNav,
+    onToggleSidebar,
+    sidebarOpen,
     onAnalyze,
   } = props
 
@@ -153,9 +155,18 @@ export default function Toolbar(props: Props) {
         </div>
 
         <div className="toolbar-group">
-          <button type="button" className="tool-btn" onClick={onToggleNav} title="Navigation">
+          <button type="button" className="tool-btn" onClick={onToggleNav} title="Seitenvorschau ein-/ausfahren">
             <PanelLeft size={16} strokeWidth={1.75} aria-hidden />
-            <span className="label">Nav</span>
+            <span className="label">Seiten</span>
+          </button>
+          <button
+            type="button"
+            className={`tool-btn${sidebarOpen ? ' active' : ''}`}
+            onClick={onToggleSidebar}
+            title="Eigenschaften ein-/ausklappen"
+          >
+            <PanelRight size={16} strokeWidth={1.75} aria-hidden />
+            <span className="label">Eigenschaften</span>
           </button>
           <button type="button" className="tool-btn" onClick={onOpen} title="Öffnen">
             <FolderOpen size={16} strokeWidth={1.75} aria-hidden />

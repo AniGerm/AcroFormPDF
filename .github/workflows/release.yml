@@ -64,6 +64,7 @@ jobs:
           name: windows
           path: |
             release/AcroForm-PDF-Setup-*.exe
+            release/AcroForm-PDF-Portable-*.exe
             release/latest.yml
           if-no-files-found: error
 

@@ -1,6 +1,6 @@
 {
   "name": "acroform-pdf",
-  "version": "0.4.37",
+  "version": "0.4.38",
   "description": "Visueller AcroForm-PDF-Editor zum Platzieren und Taggen von Formularfeldern",
   "main": "dist-electron/main.js",
   "homepage": "https://github.com/AniGerm/AcroFormPDF",
@@ -88,10 +88,10 @@
         "nsis",
         "portable"
       ],
-      "icon": "resources/icon.png",
-      "artifactName": "AcroForm-PDF-Setup-${version}.${ext}"
+      "icon": "resources/icon.png"
     },
     "nsis": {
+      "artifactName": "AcroForm-PDF-Setup-${version}.${ext}",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
@@ -100,7 +100,15 @@
       "shortcutName": "AcroForm PDF",
       "runAfterFinish": true,
       "uninstallDisplayName": "AcroForm PDF",
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "installerLanguages": [
+        "de_DE",
+        "en_US"
+      ],
+      "language": "1031"
+    },
+    "portable": {
+      "artifactName": "AcroForm-PDF-Portable-${version}.${ext}"
     },
     "linux": {
       "target": [

@@ -78,8 +78,8 @@ export async function searchPdf(
     data: new Uint8Array(data.slice(0)),
     useSystemFonts: true,
     isEvalSupported: false,
-    // Node/vitest: avoid worker threads; Electron/Vite still works with this flag.
-    disableWorker: true,
+    // Node/vitest has no Worker; Electron uses the pdf.js worker.
+    disableWorker: typeof Worker === 'undefined',
   } as Parameters<typeof pdfjs.getDocument>[0]).promise
 
   const hits: SearchHit[] = []

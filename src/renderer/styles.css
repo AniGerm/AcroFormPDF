@@ -142,12 +142,116 @@ button {
   color: var(--danger);
 }
 
+.panel-slot {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
 .nav-panel {
-  width: var(--nav-width);
+  width: 100%;
+  flex: 1;
   border-right: 1px solid var(--border);
   background: var(--surface);
   overflow: auto;
   padding: 12px;
+}
+
+.nav-panel.collapsed,
+.sidebar-rail {
+  width: 100%;
+  padding: 8px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  overflow: auto;
+}
+
+.sidebar-rail {
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.panel-head .panel-title {
+  margin: 0;
+}
+
+.panel-rail-btn {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  padding: 8px 4px;
+  border-radius: 8px;
+}
+
+.panel-rail-btn.compact {
+  writing-mode: horizontal-tb;
+  transform: none;
+  padding: 2px 6px;
+}
+
+.panel-rail-btn:hover,
+.nav-rail-page:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.nav-rail-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.nav-rail-page {
+  height: 24px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.nav-rail-page.current {
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.panel-splitter {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  z-index: 6;
+  touch-action: none;
+}
+
+.panel-splitter.left {
+  right: -3px;
+}
+
+.panel-splitter.right {
+  left: -3px;
+}
+
+.panel-splitter:hover,
+.panel-splitter:active {
+  background: var(--accent-soft);
 }
 
 .thumbs {
@@ -387,8 +491,9 @@ button {
 /* ——— Workspace ——— */
 .workspace {
   display: grid;
-  grid-template-columns: auto 1fr var(--sidebar-width);
+  grid-template-columns: var(--nav-col, var(--nav-width)) 1fr var(--sidebar-col, var(--sidebar-width));
   min-height: 0;
+  overflow: hidden;
 }
 
 .canvas-pane {
@@ -439,6 +544,10 @@ button {
   box-shadow: var(--shadow);
   border-radius: 2px;
   line-height: 0;
+}
+
+.page-wrap.placing {
+  cursor: crosshair;
 }
 
 .page-wrap canvas {
@@ -1076,12 +1185,13 @@ html[data-theme='dark'] .field-input.field-choice {
 
 /* ——— Sidebar ——— */
 .sidebar {
+  width: 100%;
+  flex: 1;
   border-left: 1px solid var(--border);
   background: var(--surface);
   display: flex;
   flex-direction: column;
   min-height: 0;
-  animation: slide-up 280ms ease-out;
 }
 
 .sidebar-tabs {
